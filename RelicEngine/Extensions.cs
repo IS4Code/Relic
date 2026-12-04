@@ -1,6 +1,8 @@
 ﻿using System;
+using System.Buffers;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using System.Xml;
 
 namespace RelicEngine;
 
@@ -23,5 +25,51 @@ static class Extensions
         }
         throw new ArgumentException("Span does not point within the source.", nameof(sourceSpan));
         //return sourceSpan.ToArray().AsMemory();
+    }
+
+    public static string Add(this XmlNameTable nameTable, ReadOnlyMemory<char> array)
+    {
+        if(MemoryMarshal.TryGetArray(array, out var segment))
+        {
+            return nameTable.Add(segment.Array!, segment.Offset, segment.Count);
+        }
+        if(MemoryMarshal.TryGetString(array, out var str, out _, out int length) && length == str.Length)
+        {
+            return nameTable.Add(str);
+        }
+        var pool = ArrayPool<char>.Shared;
+        var buffer = pool.Rent(array.Length);
+        try
+        {
+            array.Span.CopyTo(buffer.AsSpan(0, array.Length));
+            return nameTable.Add(buffer, 0, array.Length);
+        }
+        finally
+        {
+            pool.Return(buffer);
+        }
+    }
+
+    public static string? Get(this XmlNameTable nameTable, ReadOnlyMemory<char> array)
+    {
+        if(MemoryMarshal.TryGetArray(array, out var segment))
+        {
+            return nameTable.Get(segment.Array!, segment.Offset, segment.Count);
+        }
+        if(MemoryMarshal.TryGetString(array, out var str, out _, out int length) && length == str.Length)
+        {
+            return nameTable.Get(str);
+        }
+        var pool = ArrayPool<char>.Shared;
+        var buffer = pool.Rent(array.Length);
+        try
+        {
+            array.Span.CopyTo(buffer.AsSpan(0, array.Length));
+            return nameTable.Get(buffer, 0, array.Length);
+        }
+        finally
+        {
+            pool.Return(buffer);
+        }
     }
 }

@@ -14,7 +14,7 @@ partial class RelicAssembler
 {
     // TODO Optional type
     // lang=regex
-    const string op = @"\s*(?<op>[\s\w.+*\[\]]+:([ifs]|m\d+))\s*";
+    const string op = @"\s*(?<op>[\s\w.+*\[\]-]+:([ifs]|m\d+))\s*";
 
     static readonly InstructionRegistry instructions = new() {
         { $@"{op}={op}", OpCode.Copy },
@@ -27,32 +27,31 @@ partial class RelicAssembler
         { $@"{op}-={op}(\+{op})*", OpCode.Sub, true },
         { $@"{op}\*={op}(\*{op})*", OpCode.Mul, true },
         { $@"{op}/={op}(\*{op})*", OpCode.Div, true },
-        { @"ret", OpCode.Ret }
+        { $@"{op}\(\s*\)", OpCode.Call },
+        { $@":\s*{op}\(\s*\)", OpCode.Jump },
+        { $@"{op}\({op}\)", OpCode.SysCall },
+        { $@":\s*{op}\({op}\)", OpCode.SysJump },
+        { @":", OpCode.Ret }
     };
 
-    static readonly Regex condRegex = new($@"^{op}\?", regexOptions);
+    static readonly Regex condRegex = new($@"^{op}\?\s*", regexOptions);
     static readonly Regex instructionRegex = instructions.Regex;
 
     private void Instruction(ReadOnlyMemory<char> instruction)
     {
         var flags = InstructionFlags.None;
 
-        var operands = new List<OperandDefinition>();
+        ReadOnlyMemory<char>? condition = null;
         if(condRegex.Match(instruction) is { Success: true } cond)
         {
+            condition = instruction.Slice(cond.Groups["op"].ValueSpan);
             instruction = instruction.Slice(cond.Length);
-            operands.Add(ParseOperandDefinition(instruction.Slice(cond.Groups[1].ValueSpan)));
             flags |= InstructionFlags.Conditional;
         }
 
         if(instructionRegex.Match(instruction) is not { Success: true } instr)
         {
             throw new ArgumentException($"'{instruction}' is not recognized as an instruction.", nameof(instruction));
-        }
-
-        foreach(Capture capture in instr.Groups["op"].Captures)
-        {
-            operands.Add(ParseOperandDefinition(instruction.Slice(capture.ValueSpan)));
         }
 
         OpCode? opCode = null;
@@ -70,13 +69,25 @@ partial class RelicAssembler
             }
         }
 
+        var anchor = activeAnchor!;
+        var instructionSlot = anchorIndex.Symbolic++;
+
+        var operands = new List<OperandDefinition>();
+        if(condition is { } conditionOperand)
+        {
+            operands.Add(ParseOperandDefinition(conditionOperand));
+        }
+        foreach(Capture capture in instr.Groups["op"].Captures)
+        {
+            operands.Add(ParseOperandDefinition(instruction.Slice(capture.ValueSpan)));
+        }
+
         var definition = new Instruction(
             opCode ?? throw new InvalidOperationException("Instruction cannot be parsed."),
             new(CollectionsMarshal.AsSpan(operands)),
             flags
         );
-
-
+        anchor.SymbolicBlock.Write(instructionSlot, new(definition));
     }
 
     private OperandDefinition ParseOperandDefinition(ReadOnlyMemory<char> operand)
@@ -103,40 +114,86 @@ partial class RelicAssembler
             {
                 throw new ArgumentException($"'{sizeSpan}' is not a valid positive integer.", nameof(operand));
             }
+            Program.Memory.RegisterModulus(size);
         }
         else if(typeAt + 2 != operand.Length)
         {
             throw new ArgumentException($"'{span.Slice(typeAt + 1)}' is not a valid primitive type.", nameof(operand));
         }
         operand = operand.Slice(0, typeAt);
-        return new(type, ParseOperandSource(operand, type), size);
+        return new(type, ParseOperandSource(operand, type, size), size);
     }
 
     // lang=regex
-    const string expr = @"([^][]+|(?<open>\[)|(?<-open>\]))+(?(open)(?!))";
+    const string expr = @"([^][+*]+|(?(open)[+*]|(?!))|(?<open>\[)|(?<-open>\]))+(?(open)(?!))";
     static readonly Regex indexingOperand = new($@"^(?<anchor>{expr})\s*\[\s*(?<offset>{expr})(\s*\+\s*(?<row>{expr})(\s*\*\s*(?<stride>{expr}))?)?\s*\]$", regexOptions);
-    private OperandSource ParseOperandSource(ReadOnlyMemory<char> operand, PrimitiveType type)
+    private OperandSource ParseOperandSource(ReadOnlyMemory<char> operand, PrimitiveType type, BigInteger size)
     {
-        if(indexingOperand.Match(operand) is { Success: true } match)
+        operand = operand.Trim();
+        if(indexingOperand.Match(operand) is not { Success: true } match)
         {
-            var anchor = ParseOperandSource(operand.Slice(match.Groups["anchor"].ValueSpan), PrimitiveType.Symbolic);
-            var offset = ParseOperandSource(operand.Slice(match.Groups["offset"].ValueSpan), PrimitiveType.Integer);
-            var row = match.Groups["row"] is { Success: true } rowGroup ? ParseOperandSource(operand.Slice(rowGroup.ValueSpan), PrimitiveType.Integer) : null;
-            var stride = match.Groups["stride"] is { Success: true } strideGroup ? ParseOperandSource(operand.Slice(strideGroup.ValueSpan), PrimitiveType.Integer) : null;
-            return new(anchor, offset, row, stride);
-        }
-        var span = operand.Span;
-        if(BigInteger.TryParse(span, NumberStyles.None, CultureInfo.InvariantCulture, out var value))
-        {
-            // TODO Write to constants
+            Constant(operand, type, size);
             return OperandSource.Immediate;
         }
-        if(Double.TryParse(span, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var fraction) && fraction >= 0 && fraction < 1)
+        var anchor = ParseOperandSource(operand.Slice(match.Groups["anchor"].ValueSpan), PrimitiveType.Symbolic, default);
+        var offset = ParseOperandSource(operand.Slice(match.Groups["offset"].ValueSpan), PrimitiveType.Integer, default);
+        var row = match.Groups["row"] is { Success: true } rowGroup ? ParseOperandSource(operand.Slice(rowGroup.ValueSpan), PrimitiveType.Integer, default) : null;
+        var stride = match.Groups["stride"] is { Success: true } strideGroup ? ParseOperandSource(operand.Slice(strideGroup.ValueSpan), PrimitiveType.Integer, default) : null;
+        return new(anchor, offset, row, stride);
+    }
+
+    static readonly Regex identifierRegex = new(@"^[^\W\d]\w*$", regexOptions);
+    private void Constant(ReadOnlyMemory<char> literal, PrimitiveType type, BigInteger size)
+    {
+        var span = literal.Span;
+        var anchor = activeAnchor!;
+        ref var index = ref anchorIndex[type];
+        switch(type)
         {
-            // TODO Write to constants
-            return OperandSource.Immediate;
+            case PrimitiveType.Integer when TryParseInteger(span, out var integer, NumberStyles.AllowLeadingSign):
+                anchor.IntegerBlock.Write(index++, integer);
+                return;
+            case PrimitiveType.Modular when TryParseModular(span, out var integer, size):
+                anchor.ModularBlock.Write(index++, integer);
+                return;
+            case PrimitiveType.Fractional when TryParseFractional(span, out var fractional):
+                anchor.FractionalBlock.Write(index++, fractional);
+                return;
+            case PrimitiveType.Symbolic when identifierRegex.IsMatch(span):
+                ResolveSymbol(literal, new(anchor.SymbolicBlock, index++));
+                return;
         }
-        throw new ArgumentException($"'{operand}' is not a recognized operand expression.", nameof(operand));
+        throw new ArgumentException($"'{literal}' is not a valid {type} literal.", nameof(literal));
+    }
+
+    private static bool TryParseInteger(ReadOnlySpan<char> span, out BigInteger value, NumberStyles numberStyles = NumberStyles.None)
+    {
+        return
+            BigInteger.TryParse(span, numberStyles, CultureInfo.InvariantCulture, out value);
+    }
+
+    private static bool TryParseModular(ReadOnlySpan<char> span, out BigInteger value, BigInteger mod)
+    {
+        return
+            TryParseInteger(span, out value)
+            && value.Sign >= 0 && value < mod;
+    }
+
+    private static bool TryParseFractional(ReadOnlySpan<char> span, out Fractional value)
+    {
+        if(!span.StartsWith("0.", StringComparison.Ordinal))
+        {
+            value = default;
+            return false;
+        }
+        span = span.Slice(2);
+        if(!TryParseInteger(span, out var numerator))
+        {
+            value = default;
+            return false;
+        }
+        value = new((ulong)((numerator << 64) / BigInteger.Pow(10, span.Length)));
+        return true;
     }
 
     sealed class InstructionRegistry : List<(string pattern, OpCode opCode, bool reflexive)>

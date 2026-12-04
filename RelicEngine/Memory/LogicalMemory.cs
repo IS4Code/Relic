@@ -15,7 +15,12 @@ public class LogicalMemory
         origin = new Anchor(this);
     }
 
-    public BigInteger CommonModulus => 2;
+    public BigInteger CommonModulus { get; private set; } = 1;
+
+    internal void RegisterModulus(BigInteger mod)
+    {
+        CommonModulus = CommonModulus / BigInteger.GreatestCommonDivisor(CommonModulus, mod) * mod;
+    }
 
     public bool IntegerInBounds(BigInteger value)
     {
