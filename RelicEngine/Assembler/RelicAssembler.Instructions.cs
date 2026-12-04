@@ -98,17 +98,16 @@ partial class RelicAssembler
     private OperandDefinition ParseOperandDefinition(ReadOnlyMemory<char> operandText, ReadOnlyMemory<char> typeText)
     {
         var span = typeText.Span;
-        PrimitiveType? type = null;
-        BigInteger size = default;
+        OperandType? type = null;
         if(!span.IsEmpty)
         {
-            type = ParseTypeName(typeText, out size);
+            type = ParseTypeName(typeText);
         }
-        var source = ParseOperandSource(operandText, ref type, ref size);
-        return new(type ?? throw new ArgumentException($"The type of '{operandText}' cannot be determined.", nameof(typeText)), source, size);
+        var source = ParseOperandSource(operandText, ref type);
+        return new(type ?? throw new ArgumentException($"The type of '{operandText}' cannot be determined.", nameof(typeText)), source);
     }
 
-    private PrimitiveType ParseTypeName(ReadOnlyMemory<char> typeText, out BigInteger size)
+    private OperandType ParseTypeName(ReadOnlyMemory<char> typeText)
     {
         var span = typeText.Span;
         var type = span[0] switch {
@@ -118,15 +117,15 @@ partial class RelicAssembler
             's' => PrimitiveType.Symbolic,
             _ => throw new ArgumentException($"'{span[0]}' does not indicate a recognized primitive type.", nameof(typeText))
         };
-        size = default;
         if(type == PrimitiveType.Modular)
         {
             var sizeSpan = span.Slice(1);
-            if(!BigInteger.TryParse(sizeSpan, NumberStyles.None, CultureInfo.InvariantCulture, out size) || size.Sign <= 0)
+            if(!BigInteger.TryParse(sizeSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var size) || size.Sign <= 0)
             {
                 throw new ArgumentException($"'{sizeSpan}' is not a valid positive integer.", nameof(typeText));
             }
             Program.Memory.RegisterModulus(size);
+            return new(type, size);
         }
         else if(span.Length != 1)
         {
@@ -138,41 +137,40 @@ partial class RelicAssembler
     // lang=regex
     const string expr = @"([^][+*]|(?(open)[+*]|(?!))|(?<open>\[)|(?<-open>\]))+(?(open)(?!))";
     static readonly Regex indexingOperand = new($@"^(?<anchor>{expr}){ws}\[{ws}(?<offset>{expr})({ws}\+{ws}(?<row>{expr})({ws}\*{ws}(?<stride>{expr}))?)?{ws}\]$", regexOptions);
-    private OperandSource ParseOperandSource(ReadOnlyMemory<char> operand, PrimitiveType type, BigInteger size)
+    private OperandSource ParseOperandSource(ReadOnlyMemory<char> operand, OperandType? type)
     {
-        PrimitiveType? nullableType = type;
-        return ParseOperandSource(operand, ref nullableType, ref size);
+        return ParseOperandSource(operand, ref type);
     }
 
-    private OperandSource ParseOperandSource(ReadOnlyMemory<char> operand, ref PrimitiveType? type, ref BigInteger size)
+    private OperandSource ParseOperandSource(ReadOnlyMemory<char> operand, ref OperandType? type)
     {
         operand = operand.Trim();
         if(indexingOperand.Match(operand) is not { Success: true } match)
         {
-            Constant(operand, ref type, ref size);
+            Constant(operand, ref type);
             return OperandSource.Immediate;
         }
-        var anchor = ParseOperandSource(operand.Slice(match.Groups["anchor"].ValueSpan), PrimitiveType.Symbolic, default);
-        var offset = ParseOperandSource(operand.Slice(match.Groups["offset"].ValueSpan), PrimitiveType.Integer, default);
-        var row = match.Groups["row"] is { Success: true } rowGroup ? ParseOperandSource(operand.Slice(rowGroup.ValueSpan), PrimitiveType.Integer, default) : null;
-        var stride = match.Groups["stride"] is { Success: true } strideGroup ? ParseOperandSource(operand.Slice(strideGroup.ValueSpan), PrimitiveType.Integer, default) : null;
+        var anchor = ParseOperandSource(operand.Slice(match.Groups["anchor"].ValueSpan), PrimitiveType.Symbolic);
+        var offset = ParseOperandSource(operand.Slice(match.Groups["offset"].ValueSpan), PrimitiveType.Integer);
+        var row = match.Groups["row"] is { Success: true } rowGroup ? ParseOperandSource(operand.Slice(rowGroup.ValueSpan), PrimitiveType.Integer) : null;
+        var stride = match.Groups["stride"] is { Success: true } strideGroup ? ParseOperandSource(operand.Slice(strideGroup.ValueSpan), PrimitiveType.Integer) : null;
         return new(anchor, offset, row, stride);
     }
 
     static readonly Regex identifierRegex = new(@"^[^\W\d]\w*$", regexOptions);
-    private void Constant(ReadOnlyMemory<char> literal, ref PrimitiveType? type, ref BigInteger size)
+    private void Constant(ReadOnlyMemory<char> literal, ref OperandType? type)
     {
         var span = literal.Span;
         var anchor = activeAnchor!;
-        var actualType = type ??= DetectType(span);
-        ref var index = ref anchorIndex[actualType];
-        switch(actualType)
+        PrimitiveType primitiveType = type ??= DetectType(span);
+        ref var index = ref anchorIndex[primitiveType];
+        switch(primitiveType)
         {
             case PrimitiveType.Integer when TryParseInteger(span, out var integer, NumberStyles.AllowLeadingSign):
                 anchor.IntegerBlock.Write(index++, integer);
                 return;
-            case PrimitiveType.Modular when TryParseModular(span, out var integer, ref size):
-                Program.Memory.RegisterModulus(size);
+            case PrimitiveType.Modular when TryParseModular(span, out var integer, ref type):
+                Program.Memory.RegisterModulus(type.GetValueOrDefault().Size);
                 anchor.ModularBlock.Write(index++, integer);
                 return;
             case PrimitiveType.Fractional when TryParseFractional(span, out var fractional):
@@ -182,7 +180,7 @@ partial class RelicAssembler
                 ResolveSymbol(literal, new(anchor.SymbolicBlock, index++));
                 return;
         }
-        throw new ArgumentException($"'{literal}' is not a valid {actualType} literal.", nameof(literal));
+        throw new ArgumentException($"'{literal}' is not a valid {primitiveType} literal.", nameof(literal));
     }
 
     private static PrimitiveType DetectType(ReadOnlySpan<char> span)
@@ -208,10 +206,11 @@ partial class RelicAssembler
             BigInteger.TryParse(span, numberStyles, CultureInfo.InvariantCulture, out value);
     }
 
-    private static bool TryParseModular(ReadOnlySpan<char> span, out BigInteger value, ref BigInteger mod)
+    private static bool TryParseModular(ReadOnlySpan<char> span, out BigInteger value, ref OperandType? type)
     {
+        var mod = type.GetValueOrDefault().Size;
         int separatorAt = span.IndexOf('_');
-        if(separatorAt == -1)
+        if(separatorAt != -1)
         {
             if(
                 !TryParseInteger(span.Slice(separatorAt + 1), out var parsedMod) ||
@@ -225,9 +224,12 @@ partial class RelicAssembler
             mod = parsedMod;
             span = span.Slice(0, separatorAt);
         }
-        return
-            TryParseInteger(span, out value)
-            && value.Sign >= 0 && value < mod;
+        if(!TryParseInteger(span, out value) || value.Sign < 0 || value >= mod)
+        {
+            return false;
+        }
+        type = new OperandType(PrimitiveType.Modular, mod);
+        return true;
     }
 
     private static bool TryParseFractional(ReadOnlySpan<char> span, out Fractional value)

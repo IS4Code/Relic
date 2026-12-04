@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace RelicEngine.Execution;
 
@@ -77,7 +78,15 @@ public readonly struct OperandDefinitions : IReadOnlyList<OperandDefinition>, IE
     }
 }
 
-public readonly record struct OperandDefinition(PrimitiveType Type, OperandSource Source, BigInteger Size = default);
+[StructLayout(LayoutKind.Auto)]
+public readonly record struct OperandDefinition(OperandType Type, OperandSource Source);
+
+[StructLayout(LayoutKind.Auto)]
+public readonly record struct OperandType(PrimitiveType PrimitiveType, BigInteger Size = default)
+{
+    public static implicit operator OperandType(PrimitiveType type) => new(type);
+    public static implicit operator PrimitiveType(OperandType type) => type.PrimitiveType;
+}
 
 public sealed record OperandSource(OperandIndex? Data)
 {
