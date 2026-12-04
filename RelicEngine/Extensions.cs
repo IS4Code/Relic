@@ -19,6 +19,10 @@ static class Extensions
 
     public static ReadOnlyMemory<T> Slice<T>(this ReadOnlyMemory<T> source, ReadOnlySpan<T> sourceSpan)
     {
+        if(sourceSpan.IsEmpty)
+        {
+            return ReadOnlyMemory<T>.Empty;
+        }
         if(source.Span.Overlaps(sourceSpan, out int offset))
         {
             return source.Slice(offset, sourceSpan.Length);

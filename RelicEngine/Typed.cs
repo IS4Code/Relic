@@ -1,6 +1,8 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace RelicEngine;
 
@@ -21,9 +23,32 @@ public struct Typed<T>
         ((Span<T>)elements).Fill(value);
     }
 
-    [InlineArray((int)PrimitiveType.Symbolic + 1)]
-    struct Elements
+    const int length = (int)PrimitiveType.Symbolic + 1;
+
+    [InlineArray(length)]
+    internal struct Elements
     {
         T element;
+    }
+
+    [UnscopedRef]
+    public Enumerator GetEnumerator() => new(ref elements);
+
+    [StructLayout(LayoutKind.Auto)]
+    public ref struct Enumerator
+    {
+        readonly ref Elements elements;
+        int index;
+
+        internal Enumerator(ref Elements elements)
+        {
+            this.elements = ref elements;
+            index = -1;
+        }
+
+        public bool MoveNext() => !Unsafe.IsNullRef(ref elements) && ++index < length;
+        public KeyValuePair<PrimitiveType, T> Current => (Unsafe.IsNullRef(ref elements) || index < 0 || index >= length)
+            ? throw new InvalidOperationException("The enumerator does not point to an element.")
+            : new((PrimitiveType)index, elements[index]);
     }
 }

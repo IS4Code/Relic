@@ -14,7 +14,7 @@ partial class RelicAssembler
 {
     // TODO Optional type
     // lang=regex
-    const string op = @"\s*(?<op>[\s\w.+*\[\]-]+:([ifs]|m\d+))\s*";
+    const string op = $@"{ws}(?<op>[\s\w.+*\[\]-]+:([ifs]|m\d+)){ws}";
 
     static readonly InstructionRegistry instructions = new() {
         { $@"{op}={op}", OpCode.Copy },
@@ -27,14 +27,14 @@ partial class RelicAssembler
         { $@"{op}-={op}(\+{op})*", OpCode.Sub, true },
         { $@"{op}\*={op}(\*{op})*", OpCode.Mul, true },
         { $@"{op}/={op}(\*{op})*", OpCode.Div, true },
-        { $@"{op}\(\s*\)", OpCode.Call },
-        { $@":\s*{op}\(\s*\)", OpCode.Jump },
-        { $@"{op}\({op}\)", OpCode.SysCall },
-        { $@":\s*{op}\({op}\)", OpCode.SysJump },
-        { @":", OpCode.Ret }
+        { $@"{op}\({ws}\){ws}", OpCode.Call },
+        { $@":{ws}{op}\({ws}\){ws}", OpCode.Jump },
+        { $@"{op}\({op}\){ws}", OpCode.SysCall },
+        { $@"{ws}:{ws}{op}\({op}\){ws}", OpCode.SysJump },
+        { $@"{ws}:{ws}", OpCode.Ret }
     };
 
-    static readonly Regex condRegex = new($@"^{op}\?\s*", regexOptions);
+    static readonly Regex condRegex = new($@"^{op}\?{ws}", regexOptions);
     static readonly Regex instructionRegex = instructions.Regex;
 
     private void Instruction(ReadOnlyMemory<char> instruction)
@@ -126,7 +126,7 @@ partial class RelicAssembler
 
     // lang=regex
     const string expr = @"([^][+*]+|(?(open)[+*]|(?!))|(?<open>\[)|(?<-open>\]))+(?(open)(?!))";
-    static readonly Regex indexingOperand = new($@"^(?<anchor>{expr})\s*\[\s*(?<offset>{expr})(\s*\+\s*(?<row>{expr})(\s*\*\s*(?<stride>{expr}))?)?\s*\]$", regexOptions);
+    static readonly Regex indexingOperand = new($@"^(?<anchor>{expr}){ws}\[{ws}(?<offset>{expr})({ws}\+{ws}(?<row>{expr})({ws}\*{ws}(?<stride>{expr}))?)?{ws}\]$", regexOptions);
     private OperandSource ParseOperandSource(ReadOnlyMemory<char> operand, PrimitiveType type, BigInteger size)
     {
         operand = operand.Trim();

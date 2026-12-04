@@ -15,6 +15,12 @@ public partial class RelicAssembler
     Typed<BigInteger> anchorIndex;
     Mode mode;
 
+    enum Mode
+    {
+        Top,
+        Function
+    }
+
     const RegexOptions regexOptions = RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture | RegexOptions.Singleline;
 
     public void Assemble(TextReader reader)
@@ -23,10 +29,28 @@ public partial class RelicAssembler
         {
             Line(line.AsMemory());
         }
+        try
+        {
+            if(mode != Mode.Top)
+            {
+                mode = Mode.Top;
+                throw new ArgumentException("Unexpected end of file ('end' missing).", nameof(reader));
+            }
+        }
+        finally
+        {
+            if(blockComment)
+            {
+                blockComment = false;
+                throw new ArgumentException("Unexpected end of file ('*/' missing).", nameof(reader));
+            }
+        }
     }
 
-    static readonly Regex lineRegex = new(@"(?<func>\w+)\s*\(\)", regexOptions);
-    private void Line(ReadOnlyMemory<char> line)
+    // lang=regex
+    const string ws = @"(\s|/\*[^*]*\*+([^/*][^*]*\*+)*/)*";
+
+    private ReadOnlyMemory<char> StripComments(ReadOnlyMemory<char> line)
     {
         var span = line.Span;
         if(blockComment)
@@ -34,62 +58,107 @@ public partial class RelicAssembler
             int endAt = span.IndexOf("*/", StringComparison.Ordinal);
             if(endAt == -1)
             {
-                return;
+                return ReadOnlyMemory<char>.Empty;
             }
             span = span.Slice(endAt + 2);
             blockComment = false;
         }
 
-        int commentAt = span.IndexOf("//", StringComparison.Ordinal);
-        if(commentAt != -1)
+        int start = 0;
+        while(span.Slice(start).IndexOf('/') is var slashAt and not -1)
         {
-            span = span.Slice(0, commentAt);
+            slashAt += start;
+            if(slashAt + 1 >= span.Length)
+            {
+                break;
+            }
+            var next = span[slashAt + 1];
+            if(next == '/')
+            {
+                span = span.Slice(0, slashAt);
+                break;
+            }
+            if(next != '*')
+            {
+                start = slashAt + 1;
+                continue;
+            }
+
+            int endOffset = span.Slice(slashAt + 2).IndexOf("*/", StringComparison.Ordinal);
+            if(endOffset == -1)
+            {
+                // Past the end of the line
+                span = span.Slice(0, slashAt);
+                blockComment = true;
+                break;
+            }
+            
+            // Ignore comment (whitespace inside instruction)
+            start = slashAt + 2 + endOffset + 2;
         }
 
-        int startAt = span.IndexOf("/*", StringComparison.Ordinal);
-        if(startAt != -1)
-        {
-            span = span.Slice(0, startAt);
-            blockComment = true;
-        }
+        return line.Slice(span.Trim());
+    }
 
-        span = span.Trim();
-        if(span.IsEmpty)
+    static readonly Regex topRegex = new($@"^({ws}(?<func>\w+){ws}\(\){ws}|{ws})$", regexOptions);
+    static readonly Regex blockRegex = new($@"^{ws}(?<end>end{ws})?$", regexOptions);
+    private void Line(ReadOnlyMemory<char> line)
+    {
+        line = StripComments(line);
+        if(line.IsEmpty)
         {
             return;
         }
-
-        line = line.Slice(span);
         switch(mode)
         {
             case Mode.Top:
-                if(lineRegex.Match(line) is not { Success: true } match)
+                if(topRegex.Match(line) is not { Success: true } match)
                 {
                     throw new ArgumentException($"'{line}' was not recognized.", nameof(line));
                 }
+
                 if(match.Groups["func"] is { Success: true, ValueSpan: var funcName })
                 {
-                    // TODO Register name
-                    activeAnchor = Program.Memory.AddAnchor();
-                    anchorIndex = default;
-                    mode = Mode.Function;
+                    EnterFunction(line.Slice(funcName));
                 }
-                break;
+                return;
             case Mode.Function:
-                if(line.Span.Equals("end", StringComparison.Ordinal))
+                if(blockRegex.Match(line) is { Success: true } blockMatch)
                 {
-                    activeAnchor = null;
-                    anchorIndex = default;
-                    break;
+                    if(blockMatch.Groups["end"].Success)
+                    {
+                        ExitFunction();
+                        break;
+                    }
+                    return;
                 }
                 Instruction(line);
-                break;
+                return;
         }
+
+        activeAnchor = null;
+        anchorIndex = default;
+        mode = Mode.Top;
     }
 
-    enum Mode
+    private void EnterFunction(ReadOnlyMemory<char> name)
     {
-        Top,
-        Function
+        var anchor = Program.Memory.AddAnchor();
+        DefineSymbol(name, new(anchor));
+        activeAnchor = anchor;
+        anchorIndex = default;
+        mode = Mode.Function;
+    }
+
+    private void ExitFunction()
+    {
+        var anchor = activeAnchor!;
+        foreach(var (type, index) in anchorIndex)
+        {
+            if(!Program.Memory.Resize(new(anchor, type, index)))
+            {
+                throw new InvalidOperationException("Function does not fit in memory.");
+            }
+        }
     }
 }
