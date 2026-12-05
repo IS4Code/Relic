@@ -1,42 +1,171 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Xml;
+using System.Xml.Linq;
+using RelicEngine.Execution;
 using RelicEngine.Memory;
 
 namespace RelicEngine.Assembler;
 
 partial class RelicAssembler
 {
-    readonly NameTable symbolTable = new();
-    readonly Dictionary<string, List<PhysicalAddress<Symbol>>> unresolvedSymbols = new();
+    readonly NameTable bindingsNameTable = new();
+    readonly LogicalMemory definitionMemory = new();
 
-    private void DefineSymbol(ReadOnlyMemory<char> name, Symbol value)
+    readonly Scope globalScope = new();
+    Scope? functionScope;
+
+    Scope CurrentScope => functionScope ?? globalScope;
+
+    private void EnterScope()
     {
-        var key = symbolTable.Add(name);
-        Program.SymbolRegistry[key] = value;
-        if(unresolvedSymbols.TryGetValue(key, out var list))
+        functionScope = new();
+    }
+
+    private void ExitScope()
+    {
+        if(functionScope is not { } scope)
+        {
+            return;
+        }
+        functionScope = null;
+
+        // May be defined later globally
+        foreach(var (key, list) in scope.UnresolvedBindings)
+        {
+            if(globalScope.UnresolvedBindings.TryGetValue(key, out var globalList))
+            {
+                globalList.AddRange(list);
+            }
+            else
+            {
+                globalScope.UnresolvedBindings[key] = list;
+            }
+        }
+    }
+
+    private void BindDefinition(ReadOnlyMemory<char> name, BindingDefinition definition)
+    {
+        var key = bindingsNameTable.Add(name);
+        var scope = CurrentScope;
+        scope.Bindings[key] = definition;
+        if(scope.UnresolvedBindings.Remove(key, out var list))
         {
             foreach(var address in list)
             {
-                address.Value = value;
+                ResolveBinding(key, address, definition);
             }
-            unresolvedSymbols.Remove(key);
         }
     }
 
-    private void ResolveSymbol(ReadOnlyMemory<char> name, PhysicalAddress<Symbol> address)
+    private void BindSymbol(ReadOnlyMemory<char> name, Symbol value)
     {
-        var key = symbolTable.Add(name);
-        if(Program.SymbolRegistry.TryGetValue(key, out var known))
-        {
-            address.Value = known;
-            return;
-        }
-        address.Value = default;
-        if(!unresolvedSymbols.TryGetValue(key, out var list))
-        {
-            unresolvedSymbols[key] = list = new();
-        }
-        list.Add(address);
+        var key = bindingsNameTable.Add(name);
+        Program.SymbolRegistry[key] = value;
+        BindDefinition(key.AsMemory(), SymbolToBinding(value));
     }
+
+    private void BindOperand(ReadOnlyMemory<char> name, ReadOnlyMemory<char> operandText, ReadOnlyMemory<char> typeText)
+    {
+        BindDefinition(name, OperandToBinding(operandText, typeText));
+    }
+
+    private BindingDefinition OperandToBinding(ReadOnlyMemory<char> operandText, ReadOnlyMemory<char> typeText)
+    {
+        var anchor = new Anchor(definitionMemory);
+        var (originalAnchor, originalIndex) = (activeAnchor, anchorIndex);
+        (activeAnchor, anchorIndex) = (anchor, default);
+        OperandDefinition operand;
+        try
+        {
+            operand = ParseOperandDefinition(operandText, typeText);
+            FlushInstructions();
+        }
+        finally
+        {
+            (activeAnchor, anchorIndex) = (originalAnchor, originalIndex);
+        }
+        return new(operand, anchor);
+    }
+
+    private BindingDefinition SymbolToBinding(Symbol value)
+    {
+        var anchor = new Anchor(definitionMemory);
+        definitionMemory.Resize(new(anchor, PrimitiveType.Symbolic, 1));
+        anchor.SymbolicBlock.Write(0, value);
+        return new(new(PrimitiveType.Symbolic, OperandSource.Immediate), anchor);
+    }
+
+    private BindingDefinition? FindBinding(string key)
+    {
+        if(functionScope != null && functionScope.Bindings.TryGetValue(key, out var definition))
+        {
+            return definition;
+        }
+        if(globalScope.Bindings.TryGetValue(key, out definition))
+        {
+            return definition;
+        }
+        if(Program.SymbolRegistry.TryGetValue(key, out var symbol))
+        {
+            return SymbolToBinding(symbol);
+        }
+        return null;
+    }
+
+    private OperandSource UseBinding(ReadOnlyMemory<char> name, ref OperandType? type)
+    {
+        var key = bindingsNameTable.Add(name);
+        var anchor = activeAnchor!;
+        if(FindBinding(key) is { } definition)
+        {
+            type ??= definition.Operand.Type;
+
+            // Resize anchor to the size of the data written
+            FlushInstructions();
+
+            if(!anchor.Memory.Append(anchor, definition.Data))
+            {
+                throw new InvalidOperationException("Function does not fit in memory.");
+            }
+            foreach(var (blockType, length) in definition.Data.Length)
+            {
+                anchorIndex[blockType] += length;
+            }
+            return definition.Operand.Source;
+        }
+        if(type is not { } slotType)
+        {
+            throw new ArgumentException($"The type of '{key}' must be specified before it is defined.", nameof(type));
+        }
+        // May be defined later, restricted to a single value
+        var unresolved = CurrentScope.UnresolvedBindings;
+        if(!unresolved.TryGetValue(key, out var list))
+        {
+            unresolved[key] = list = new();
+        }
+        list.Add(new(anchor, slotType, anchorIndex[slotType]++));
+        return OperandSource.Immediate;
+    }
+
+    private static void ResolveBinding(string key, LogicalAddress address, BindingDefinition definition)
+    {
+        var source = definition.Data;
+        if(source.Length != Typed<BigInteger>.One(address.Type, BigInteger.One))
+        {
+            throw new ArgumentException($"'{key}' must be defined as exactly one {address.Type} literal when used prior to definition.", nameof(definition));
+        }
+        Block.Copy(source[address.Type], 0, address.Anchor![address.Type], address.Index, 1);
+    }
+
+    sealed class Scope
+    {
+        public Dictionary<string, BindingDefinition> Bindings { get; } = new();
+        public Dictionary<string, List<LogicalAddress>> UnresolvedBindings { get; } = new();
+    }
+
+    [StructLayout(LayoutKind.Auto)]
+    readonly record struct BindingDefinition(OperandDefinition Operand, Anchor Data);
 }

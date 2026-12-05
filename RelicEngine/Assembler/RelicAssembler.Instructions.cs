@@ -147,8 +147,7 @@ partial class RelicAssembler
         operand = operand.Trim();
         if(indexingOperand.Match(operand) is not { Success: true } match)
         {
-            Constant(operand, ref type);
-            return OperandSource.Immediate;
+            return Constant(operand, ref type);
         }
         var anchor = ParseOperandSource(operand.Slice(match.Groups["anchor"].ValueSpan), PrimitiveType.Symbolic);
         var offset = ParseOperandSource(operand.Slice(match.Groups["offset"].ValueSpan), PrimitiveType.Integer);
@@ -158,9 +157,13 @@ partial class RelicAssembler
     }
 
     static readonly Regex identifierRegex = new(@"^[^\W\d]\w*$", regexOptions);
-    private void Constant(ReadOnlyMemory<char> literal, ref OperandType? type)
+    private OperandSource Constant(ReadOnlyMemory<char> literal, ref OperandType? type)
     {
         var span = literal.Span;
+        if(identifierRegex.IsMatch(span))
+        {
+            return UseBinding(literal, ref type);
+        }
         var anchor = activeAnchor!;
         PrimitiveType primitiveType = type ??= DetectType(span);
         ref var index = ref anchorIndex[primitiveType];
@@ -168,27 +171,20 @@ partial class RelicAssembler
         {
             case PrimitiveType.Integer when TryParseInteger(span, out var integer, NumberStyles.AllowLeadingSign):
                 anchor.IntegerBlock.Write(index++, integer);
-                return;
+                return OperandSource.Immediate;
             case PrimitiveType.Modular when TryParseModular(span, out var integer, ref type):
                 Program.Memory.RegisterModulus(type.GetValueOrDefault().Size);
                 anchor.ModularBlock.Write(index++, integer);
-                return;
+                return OperandSource.Immediate;
             case PrimitiveType.Fractional when TryParseFractional(span, out var fractional):
                 anchor.FractionalBlock.Write(index++, fractional);
-                return;
-            case PrimitiveType.Symbolic when identifierRegex.IsMatch(span):
-                ResolveSymbol(literal, new(anchor.SymbolicBlock, index++));
-                return;
+                return OperandSource.Immediate;
         }
         throw new ArgumentException($"'{literal}' is not a valid {primitiveType} literal.", nameof(literal));
     }
 
     private static PrimitiveType DetectType(ReadOnlySpan<char> span)
     {
-        if(identifierRegex.IsMatch(span))
-        {
-            return PrimitiveType.Symbolic;
-        }
         if(span.StartsWith("0.", StringComparison.Ordinal))
         {
             return PrimitiveType.Fractional;

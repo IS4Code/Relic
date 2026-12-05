@@ -57,7 +57,7 @@ public class LogicalMemory
         {
             return false;
         }
-        var block = anchor.GetBlock<Block>(logicalAddress);
+        var block = anchor.GetBlock(logicalAddress);
         var oldExtent = block.Extent;
         var oldLength = block.Length;
         return block.Resize(logicalAddress.Index) && ResizeMemory(logicalAddress, block, oldLength, oldExtent);
@@ -69,10 +69,35 @@ public class LogicalMemory
         {
             return false;
         }
-        var block = anchor.GetBlock<Block>(logicalAddress);
+        var block = anchor.GetBlock(logicalAddress);
         var oldExtent = block.Extent;
         var oldLength = block.Length;
         return block.ResizeBy(logicalAddress.Index) && ResizeMemory(logicalAddress, block, oldLength, oldExtent);
+    }
+
+    public bool Append(Anchor target, Anchor source)
+    {
+        if(target.Memory != this)
+        {
+            return false;
+        }
+        foreach(var (type, length) in source.Length)
+        {
+            if(length.IsZero)
+            {
+                continue;
+            }
+            var from = source[type];
+            var to = target[type];
+            var oldLength = to.Length;
+            bool negative = to.Extent.Sign < 0;
+            if(!ResizeBy(new(target, type, negative ? -length : length)))
+            {
+                return false;
+            }
+            Block.Copy(from, 0, to, negative ? 0 : oldLength, length);
+        }
+        return true;
     }
 
     private bool ResizeMemory(LogicalAddress logicalAddress, Block block, BigInteger oldLength, BigInteger oldExtent)
@@ -95,12 +120,23 @@ public class LogicalMemory
 
     public PhysicalAddress<TValue>? Resolve<TValue>(LogicalAddress logicalAddress) where TValue : struct, IEquatable<TValue>
     {
+        if(ResolveBlock(logicalAddress, out var index) is not { } block)
+        {
+            return null;
+        }
+        // TODO Typecheck
+        return new((Block<TValue>)block, index);
+    }
+
+    private Block? ResolveBlock(LogicalAddress logicalAddress, out BigInteger blockIndex)
+    {
         var (anchor, type, index) = logicalAddress;
 
         var size = this.size[type];
-        if(size.IsZero || anchor is null)
+        if(size.IsZero || anchor is null || anchor.Memory != this)
         {
             // Indexing fails
+            blockIndex = default;
             return null;
         }
 
@@ -112,11 +148,12 @@ public class LogicalMemory
         {
             if(index.Sign >= 0)
             {
-                var block = next.GetBlock<Block<TValue>>(logicalAddress);
+                var block = next.GetBlock(logicalAddress);
                 var length = block.Length;
                 if(index < length)
                 {
-                    return new(block, index);
+                    blockIndex = index;
+                    return block;
                 }
                 index -= length;
                 next = next.Right;
@@ -124,17 +161,19 @@ public class LogicalMemory
             else
             {
                 next = next.Left;
-                var block = next.GetBlock<Block<TValue>>(logicalAddress);
+                var block = next.GetBlock(logicalAddress);
                 index += block.Length;
                 if(index >= 0)
                 {
-                    return new(block, index);
+                    blockIndex = index;
+                    return block;
                 }
             }
         }
         while(next != anchor);
 
         // Not found within memory
+        blockIndex = default;
         return null;
     }
 }

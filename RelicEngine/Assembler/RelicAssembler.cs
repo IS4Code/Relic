@@ -34,6 +34,7 @@ public partial class RelicAssembler
             if(mode != Mode.Top)
             {
                 mode = Mode.Top;
+                ExitScope();
                 throw new ArgumentException("Unexpected end of file ('end' missing).", nameof(reader));
             }
         }
@@ -102,11 +103,17 @@ public partial class RelicAssembler
 
     static readonly Regex topRegex = new($@"^({ws}(?<func>\w+){ws}\(\){ws}|{ws})$", regexOptions);
     static readonly Regex blockRegex = new($@"^{ws}(?<end>end{ws})?$", regexOptions);
+    static readonly Regex bindRegex = new($@"^{ws}(?<name>[^\W\d]\w*){ws}:={op}$", regexOptions);
     private void Line(ReadOnlyMemory<char> line)
     {
         line = StripComments(line);
         if(line.IsEmpty)
         {
+            return;
+        }
+        if(bindRegex.Match(line) is { Success: true } bindMatch)
+        {
+            BindOperand(line.Slice(bindMatch.Groups["name"].ValueSpan), line.Slice(bindMatch.Groups["op"].ValueSpan), line.Slice(bindMatch.Groups["type"].ValueSpan));
             return;
         }
         switch(mode)
@@ -144,18 +151,25 @@ public partial class RelicAssembler
     private void EnterFunction(ReadOnlyMemory<char> name)
     {
         var anchor = Program.Memory.AddAnchor();
-        DefineSymbol(name, new(anchor));
+        BindSymbol(name, new(anchor));
         activeAnchor = anchor;
         anchorIndex = default;
         mode = Mode.Function;
+        EnterScope();
     }
 
     private void ExitFunction()
     {
+        FlushInstructions();
+        ExitScope();
+    }
+
+    private void FlushInstructions()
+    {
         var anchor = activeAnchor!;
         foreach(var (type, index) in anchorIndex)
         {
-            if(!Program.Memory.Resize(new(anchor, type, index)))
+            if(!anchor.Memory.Resize(new(anchor, type, index)))
             {
                 throw new InvalidOperationException("Function does not fit in memory.");
             }

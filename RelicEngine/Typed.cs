@@ -6,22 +6,51 @@ using System.Runtime.InteropServices;
 
 namespace RelicEngine;
 
-public struct Typed<T>
+public struct Typed<T> : IEquatable<Typed<T>>
 {
-    Elements elements;
+    Elements _elements;
+    [UnscopedRef] Span<T> elements => _elements;
 
     [UnscopedRef]
-    public ref T this[PrimitiveType type] => ref elements[(int)type];
+    public ref T this[PrimitiveType type] => ref _elements[(int)type];
 
     [UnscopedRef] public ref T Integer => ref this[PrimitiveType.Integer];
     [UnscopedRef] public ref T Modular => ref this[PrimitiveType.Modular];
     [UnscopedRef] public ref T Fractional => ref this[PrimitiveType.Fractional];
     [UnscopedRef] public ref T Symbolic => ref this[PrimitiveType.Symbolic];
 
-    public void Set(T value)
+    internal Typed(T integer, T modular, T fractional, T symbolic)
     {
-        ((Span<T>)elements).Fill(value);
+        ((ReadOnlySpan<T>)[integer, modular, fractional, symbolic]).CopyTo(elements);
     }
+
+    public static Typed<T> One(PrimitiveType type, T value)
+    {
+        var typed = new Typed<T>();
+        typed[type] = value;
+        return typed;
+    }
+
+    public void SetAll(T value)
+    {
+        elements.Fill(value);
+    }
+
+    public bool Equals(Typed<T> other) => elements.SequenceEqual(other.elements);
+    public override bool Equals([NotNullWhen(true)] object? obj) => obj is Typed<T> other && Equals(other);
+
+    public override int GetHashCode()
+    {
+        var hashCode = new HashCode();
+        foreach(var value in _elements)
+        {
+            hashCode.Add(value);
+        }
+        return hashCode.ToHashCode();
+    }
+
+    public static bool operator ==(Typed<T> a, Typed<T> b) => a.Equals(b);
+    public static bool operator !=(Typed<T> a, Typed<T> b) => !a.Equals(b);
 
     const int length = (int)PrimitiveType.Symbolic + 1;
 
@@ -32,23 +61,21 @@ public struct Typed<T>
     }
 
     [UnscopedRef]
-    public Enumerator GetEnumerator() => new(ref elements);
+    public Enumerator GetEnumerator() => new(elements);
 
     [StructLayout(LayoutKind.Auto)]
     public ref struct Enumerator
     {
-        readonly ref Elements elements;
+        readonly ReadOnlySpan<T> elements;
         int index;
 
-        internal Enumerator(ref Elements elements)
+        internal Enumerator(ReadOnlySpan<T> elements)
         {
-            this.elements = ref elements;
+            this.elements = elements;
             index = -1;
         }
 
-        public bool MoveNext() => !Unsafe.IsNullRef(ref elements) && ++index < length;
-        public KeyValuePair<PrimitiveType, T> Current => (Unsafe.IsNullRef(ref elements) || index < 0 || index >= length)
-            ? throw new InvalidOperationException("The enumerator does not point to an element.")
-            : new((PrimitiveType)index, elements[index]);
+        public bool MoveNext() => ++index < length;
+        public readonly KeyValuePair<PrimitiveType, T> Current => new((PrimitiveType)index, elements[index]);
     }
 }

@@ -30,6 +30,13 @@ public abstract class Block(Anchor anchor)
         return Resize(Extent + relative);
     }
 
+    public static void Copy(Block source, BigInteger sourceIndex, Block destination, BigInteger destinationIndex, BigInteger count)
+    {
+        source.CopyTo(sourceIndex, destination, destinationIndex, count);
+    }
+
+    protected abstract void CopyTo(BigInteger sourceIndex, Block destination, BigInteger destinationIndex, BigInteger count);
+
     public sealed override int GetHashCode() => base.GetHashCode();
 }
 
@@ -40,6 +47,15 @@ public sealed class Block<TElement>(Anchor anchor) : Block(anchor) where TElemen
     public ref TElement this[BigInteger index] => ref memory[AdjustIndex(index)];
     public TElement Read(BigInteger index) => memory.Read(AdjustIndex(index));
     public void Write(BigInteger index, TElement value) => memory.Write(AdjustIndex(index), value);
+
+    protected override void CopyTo(BigInteger sourceIndex, Block destination, BigInteger destinationIndex, BigInteger count)
+    {
+        var target = (Block<TElement>)destination;
+        for(BigInteger i = 0; i < count; i++)
+        {
+            target.Write(destinationIndex + i, Read(sourceIndex + i));
+        }
+    }
 
     private BigInteger AdjustIndex(BigInteger index)
     {

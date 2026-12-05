@@ -1,5 +1,4 @@
-﻿using System;
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Numerics;
 
 namespace RelicEngine.Memory;
@@ -27,26 +26,32 @@ public class Anchor
     public FractionalBlock FractionalBlock => _fractionalBlock ??= new(this);
     public SymbolicBlock SymbolicBlock => _symbolicBlock ??= new(this);
 
+    public Typed<BigInteger> Length => new(
+        _integerBlock?.Length ?? BigInteger.Zero,
+        _modularBlock?.Length ?? BigInteger.Zero,
+        _fractionalBlock?.Length ?? BigInteger.Zero,
+        _symbolicBlock?.Length ?? BigInteger.Zero
+    );
+
+    public Typed<BigInteger> Extent => new(
+        _integerBlock?.Extent ?? BigInteger.Zero,
+        _modularBlock?.Extent ?? BigInteger.Zero,
+        _fractionalBlock?.Extent ?? BigInteger.Zero,
+        _symbolicBlock?.Extent ?? BigInteger.Zero
+    );
+
     public void Clear()
     {
         (_integerBlock, _modularBlock, _fractionalBlock, _symbolicBlock) = (null, null, null, null);
     }
 
-    public TBlock GetBlock<TBlock>(LogicalAddress address) where TBlock : Block
+    public Block GetBlock(LogicalAddress address)
     {
-        // TODO Fibers and typecheck
-        return (TBlock)this[address.Type];
+        // TODO Fibers
+        return this[address.Type];
     }
 
-    public void Resize(BigInteger extent)
-    {
-        IntegerBlock.Resize(extent);
-        ModularBlock.Resize(extent);
-        FractionalBlock.Resize(extent);
-        SymbolicBlock.Resize(extent);
-    }
-
-    private Block this[PrimitiveType type] => type switch {
+    internal Block this[PrimitiveType type] => type switch {
         PrimitiveType.Integer => IntegerBlock,
         PrimitiveType.Modular => ModularBlock,
         PrimitiveType.Fractional => FractionalBlock,
