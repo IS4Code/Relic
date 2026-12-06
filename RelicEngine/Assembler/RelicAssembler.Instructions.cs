@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
@@ -12,9 +13,15 @@ namespace RelicEngine.Assembler;
 
 partial class RelicAssembler
 {
+    // lang=regex
+    const string atom = @"-?[\w.]+|'([^'\\]|\\.)+'";
+
     // Unspecified type must be captured as empty
     // lang=regex
-    const string op = $@"{ws}(?<op>-?[\w.]+({ws}\[{group}\])*)({ws}:{ws}(?<type>[ifs]|m\d+)|(?<type>)){ws}";
+    const string operand = $@"(?<op>({atom})({ws}\[{group}\])*)({ws}:{ws}(?<type>[ifs]|m\d+)|(?<type>))";
+
+    // lang=regex
+    const string op = $@"{ws}{operand}{ws}";
 
     // lang=regex
     const string group = @"([^][]|(?<open>\[)|(?<-open>\]))*(?(open)(?!))";
@@ -34,7 +41,11 @@ partial class RelicAssembler
         { $@":{ws}{op}\({ws}\){ws}", OpCode.Jump },
         { $@"{op}\({op}\){ws}", OpCode.SysCall },
         { $@"{ws}:{ws}{op}\({op}\){ws}", OpCode.SysJump },
-        { $@"{ws}:{ws}", OpCode.Ret }
+        { $@"{ws}:{ws}", OpCode.Ret },
+        { $@"{ws}\#{op}={op}", OpCode.ReDim },
+        { $@"{ws}\#{op}\+={op}", OpCode.ReDimAdd },
+        { $@"{ws}\#{op}-={op}", OpCode.ReDimSubtract },
+        { $@"{op}={ws}\#{op}", OpCode.GetDim }
     };
 
     static readonly Regex condRegex = new($@"^{op}\?{ws}", regexOptions);
@@ -72,6 +83,11 @@ partial class RelicAssembler
             }
         }
 
+        if(opCode is not { } code)
+        {
+            throw new InvalidOperationException("Instruction cannot be parsed.");
+        }
+
         var anchor = activeAnchor!;
         var instructionSlot = anchorIndex.Symbolic++;
 
@@ -82,28 +98,34 @@ partial class RelicAssembler
         }
         var operandCaptures = instr.Groups["op"].Captures;
         var typeCaptures = instr.Groups["type"].Captures;
+        var info = OpCodeInfo.Get(code, operandCaptures.Count);
         for(int i = 0; i < operandCaptures.Count; i++)
         {
-            operands.Add(ParseOperandDefinition(instruction.Slice(operandCaptures[i].ValueSpan), instruction.Slice(typeCaptures[i].ValueSpan)));
+            var operandText = instruction.Slice(operandCaptures[i].ValueSpan);
+            var typeText = instruction.Slice(typeCaptures[i].ValueSpan);
+            operands.Add(ParseOperandDefinition(operandText, typeText, info.GetOperandOverride(i), info.GetOperandDefault(i)));
         }
 
         var definition = new Instruction(
-            opCode ?? throw new InvalidOperationException("Instruction cannot be parsed."),
+            code,
             new(CollectionsMarshal.AsSpan(operands)),
             flags
         );
         anchor.SymbolicBlock.Write(instructionSlot, new(definition));
     }
 
-    private OperandDefinition ParseOperandDefinition(ReadOnlyMemory<char> operandText, ReadOnlyMemory<char> typeText)
+    private OperandDefinition ParseOperandDefinition(ReadOnlyMemory<char> operandText, ReadOnlyMemory<char> typeText, OperandType? sourceType = null, OperandType? inferredType = null)
     {
-        var span = typeText.Span;
-        OperandType? type = null;
-        if(!span.IsEmpty)
+        OperandType? type = typeText.IsEmpty ? null : ParseTypeName(typeText);
+        if(sourceType is not null)
         {
-            type = ParseTypeName(typeText);
+            if(type is not { } declaredType)
+            {
+                throw new ArgumentException($"The type of '{operandText}' must be specified.", nameof(typeText));
+            }
+            return new(declaredType, ParseOperandSource(operandText, ref sourceType));
         }
-        var source = ParseOperandSource(operandText, ref type);
+        var source = ParseOperandSource(operandText, ref type, inferredType);
         return new(type ?? throw new ArgumentException($"The type of '{operandText}' cannot be determined.", nameof(typeText)), source);
     }
 
@@ -142,12 +164,12 @@ partial class RelicAssembler
         return ParseOperandSource(operand, ref type);
     }
 
-    private OperandSource ParseOperandSource(ReadOnlyMemory<char> operand, ref OperandType? type)
+    private OperandSource ParseOperandSource(ReadOnlyMemory<char> operand, ref OperandType? type, OperandType? inferredType = null)
     {
         operand = operand.Trim();
         if(indexingOperand.Match(operand) is not { Success: true } match)
         {
-            return Constant(operand, ref type);
+            return Constant(operand, ref type, inferredType);
         }
         var anchor = ParseOperandSource(operand.Slice(match.Groups["anchor"].ValueSpan), PrimitiveType.Symbolic);
         var offset = ParseOperandSource(operand.Slice(match.Groups["offset"].ValueSpan), PrimitiveType.Integer);
@@ -157,12 +179,12 @@ partial class RelicAssembler
     }
 
     static readonly Regex identifierRegex = new(@"^[^\W\d]\w*$", regexOptions);
-    private OperandSource Constant(ReadOnlyMemory<char> literal, ref OperandType? type)
+    private OperandSource Constant(ReadOnlyMemory<char> literal, ref OperandType? type, OperandType? inferredType = null)
     {
         var span = literal.Span;
         if(identifierRegex.IsMatch(span))
         {
-            return UseBinding(literal, ref type);
+            return UseBinding(literal, ref type, inferredType);
         }
         var anchor = activeAnchor!;
         PrimitiveType primitiveType = type ??= DetectType(span);
@@ -179,12 +201,19 @@ partial class RelicAssembler
             case PrimitiveType.Fractional when TryParseFractional(span, out var fractional):
                 anchor.FractionalBlock.Write(index++, fractional);
                 return OperandSource.Immediate;
+            case PrimitiveType.Symbolic when TryParseCharacter(span, out var rune):
+                anchor.SymbolicBlock.Write(index++, SymbolCache.Runes[rune]);
+                return OperandSource.Immediate;
         }
         throw new ArgumentException($"'{literal}' is not a valid {primitiveType} literal.", nameof(literal));
     }
 
     private static PrimitiveType DetectType(ReadOnlySpan<char> span)
     {
+        if(!span.IsEmpty && span[0] == '\'')
+        {
+            return PrimitiveType.Symbolic;
+        }
         if(span.StartsWith("0.", StringComparison.Ordinal))
         {
             return PrimitiveType.Fractional;
@@ -225,6 +254,88 @@ partial class RelicAssembler
             return false;
         }
         type = new OperandType(PrimitiveType.Modular, mod);
+        return true;
+    }
+
+    private static bool TryParseCharacter(ReadOnlySpan<char> span, out Rune value)
+    {
+        if(
+            !TryUnescape(span, '\'', out var text) ||
+            Rune.DecodeFromUtf16(text, out value, out int consumed) != OperationStatus.Done ||
+            consumed != text.Length
+        )
+        {
+            value = default;
+            return false;
+        }
+        return true;
+    }
+
+    private static bool TryUnescape(ReadOnlySpan<char> span, char quote, [MaybeNullWhen(false)] out string value)
+    {
+        value = null;
+        if(span.Length < 2 || span[0] != quote || span[^1] != quote)
+        {
+            return false;
+        }
+        span = span[1..^1];
+        var builder = new StringBuilder(span.Length);
+        for(int i = 0; i < span.Length; i++)
+        {
+            var c = span[i];
+            if(c == quote)
+            {
+                return false;
+            }
+            if(c != '\\')
+            {
+                builder.Append(c);
+                continue;
+            }
+            if(++i >= span.Length)
+            {
+                return false;
+            }
+            switch(span[i])
+            {
+                case '\'': builder.Append('\''); break;
+                case '"': builder.Append('"'); break;
+                case '\\': builder.Append('\\'); break;
+                case '0': builder.Append('\0'); break;
+                case 'n': builder.Append('\n'); break;
+                case 'r': builder.Append('\r'); break;
+                case 't': builder.Append('\t'); break;
+                case 'u':
+                case 'U':
+                {
+                    int length = span[i] == 'u' ? 4 : 8;
+                    if(
+                        i + length >= span.Length ||
+                        !UInt32.TryParse(span.Slice(i + 1, length), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var code)
+                    )
+                    {
+                        return false;
+                    }
+                    if(length == 4)
+                    {
+                        builder.Append((char)code);
+                    }
+                    else if(Rune.TryCreate(code, out var rune))
+                    {
+                        builder.Append(rune.ToString());
+                    }
+                    else
+                    {
+                        return false;
+                    }
+                    i += length;
+                    break;
+                }
+                default:
+                    return false;
+            }
+        }
+        value = builder.ToString();
         return true;
     }
 

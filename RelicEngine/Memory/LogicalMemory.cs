@@ -10,6 +10,8 @@ public class LogicalMemory
     // TODO Fibers
     Typed<BigInteger> size;
 
+    public Typed<BigInteger> Size => size;
+
     public LogicalMemory()
     {
         origin = new Anchor(this);
@@ -53,7 +55,7 @@ public class LogicalMemory
 
     public bool Resize(LogicalAddress logicalAddress)
     {
-        if(logicalAddress.Anchor is not { } anchor)
+        if(logicalAddress.Anchor is not { } anchor || anchor.Memory != this)
         {
             return false;
         }
@@ -65,7 +67,7 @@ public class LogicalMemory
 
     public bool ResizeBy(LogicalAddress logicalAddress)
     {
-        if(logicalAddress.Anchor is not { } anchor)
+        if(logicalAddress.Anchor is not { } anchor || anchor.Memory != this)
         {
             return false;
         }

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Xml;
-using System.Xml.Linq;
 using RelicEngine.Execution;
 using RelicEngine.Memory;
 
@@ -18,6 +17,12 @@ partial class RelicAssembler
     Scope? functionScope;
 
     Scope CurrentScope => functionScope ?? globalScope;
+
+    public RelicAssembler()
+    {
+        BindDefinition("true".AsMemory(), ModularToBinding(BigInteger.One, 2));
+        BindDefinition("false".AsMemory(), ModularToBinding(BigInteger.Zero, 2));
+    }
 
     private void EnterScope()
     {
@@ -81,7 +86,7 @@ partial class RelicAssembler
         try
         {
             operand = ParseOperandDefinition(operandText, typeText);
-            FlushInstructions();
+            FlushElements();
         }
         finally
         {
@@ -96,6 +101,14 @@ partial class RelicAssembler
         definitionMemory.Resize(new(anchor, PrimitiveType.Symbolic, 1));
         anchor.SymbolicBlock.Write(0, value);
         return new(new(PrimitiveType.Symbolic, OperandSource.Immediate), anchor);
+    }
+
+    private BindingDefinition ModularToBinding(BigInteger value, BigInteger modulus)
+    {
+        var anchor = new Anchor(definitionMemory);
+        definitionMemory.Resize(new(anchor, PrimitiveType.Modular, 1));
+        anchor.ModularBlock.Write(0, value);
+        return new(new(new(PrimitiveType.Modular, modulus), OperandSource.Immediate), anchor);
     }
 
     private BindingDefinition? FindBinding(string key)
@@ -115,16 +128,21 @@ partial class RelicAssembler
         return null;
     }
 
-    private OperandSource UseBinding(ReadOnlyMemory<char> name, ref OperandType? type)
+    private OperandSource UseBinding(ReadOnlyMemory<char> name, ref OperandType? type, OperandType? inferredType = null)
     {
         var key = bindingsNameTable.Add(name);
         var anchor = activeAnchor!;
         if(FindBinding(key) is { } definition)
         {
             type ??= definition.Operand.Type;
+            if(type is { PrimitiveType: PrimitiveType.Modular, Size: { IsZero: false } modulus })
+            {
+                // Pre-existing binding needs registering
+                Program.Memory.RegisterModulus(modulus);
+            }
 
             // Resize anchor to the size of the data written
-            FlushInstructions();
+            FlushElements();
 
             if(!anchor.Memory.Append(anchor, definition.Data))
             {
@@ -136,7 +154,7 @@ partial class RelicAssembler
             }
             return definition.Operand.Source;
         }
-        if(type is not { } slotType)
+        if((type ??= inferredType) is not { } slotType)
         {
             throw new ArgumentException($"The type of '{key}' must be specified before it is defined.", nameof(type));
         }

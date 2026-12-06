@@ -8,7 +8,7 @@ internal static class SymbolParser
 {
     public static Symbol Parse(string address) => new(ParseObject(address));
 
-    internal static object ParseObject(string address)
+    internal static object? ParseObject(string address)
     {
         if(address.Length >= 2 && address[1] == ':')
         {
@@ -19,7 +19,7 @@ internal static class SymbolParser
                 case 'U':
                     if(Rune.DecodeFromUtf16(local, out var rune, out var consumed) == OperationStatus.Done && consumed == local.Length)
                     {
-                        return SymbolCache.Runes[rune];
+                        return SymbolCache.Runes[rune].Value;
                     }
                     break;
             }

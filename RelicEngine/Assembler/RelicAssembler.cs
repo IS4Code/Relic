@@ -18,7 +18,8 @@ public partial class RelicAssembler
     enum Mode
     {
         Top,
-        Function
+        Function,
+        Array
     }
 
     const RegexOptions regexOptions = RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture | RegexOptions.Singleline;
@@ -66,9 +67,21 @@ public partial class RelicAssembler
         }
 
         int start = 0;
-        while(span.Slice(start).IndexOf('/') is var slashAt and not -1)
+        while(span.Slice(start).IndexOfAny('/', '\'', '"') is var slashAt and not -1)
         {
             slashAt += start;
+            if(span[slashAt] is var quote and ('\'' or '"'))
+            {
+                // Skip character or string literal
+                int closeAt = FindClosingQuote(span, slashAt + 1, quote);
+                if(closeAt == -1)
+                {
+                    // Unterminated - error
+                    break;
+                }
+                start = closeAt + 1;
+                continue;
+            }
             if(slashAt + 1 >= span.Length)
             {
                 break;
@@ -101,7 +114,23 @@ public partial class RelicAssembler
         return line.Slice(span.Trim());
     }
 
-    static readonly Regex topRegex = new($@"^({ws}(?<func>\w+){ws}\(\){ws}|{ws})$", regexOptions);
+    private static int FindClosingQuote(ReadOnlySpan<char> span, int start, char quote)
+    {
+        for(int i = start; i < span.Length; i++)
+        {
+            if(span[i] == '\\')
+            {
+                i++;
+            }
+            else if(span[i] == quote)
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    static readonly Regex topRegex = new($@"^({ws}(?<func>\w+){ws}\(\){ws}|{ws}(?<array>\w+){ws}\[{ws}\]{ws}|{ws})$", regexOptions);
     static readonly Regex blockRegex = new($@"^{ws}(?<end>end{ws})?$", regexOptions);
     static readonly Regex bindRegex = new($@"^{ws}(?<name>[^\W\d]\w*){ws}:={op}$", regexOptions);
     private void Line(ReadOnlyMemory<char> line)
@@ -126,20 +155,32 @@ public partial class RelicAssembler
 
                 if(match.Groups["func"] is { Success: true, ValueSpan: var funcName })
                 {
-                    EnterFunction(line.Slice(funcName));
+                    EnterAnchor(line.Slice(funcName), Mode.Function);
+                }
+                else if(match.Groups["array"] is { Success: true, ValueSpan: var arrayName })
+                {
+                    EnterAnchor(line.Slice(arrayName), Mode.Array);
                 }
                 return;
             case Mode.Function:
+            case Mode.Array:
                 if(blockRegex.Match(line) is { Success: true } blockMatch)
                 {
                     if(blockMatch.Groups["end"].Success)
                     {
-                        ExitFunction();
+                        ExitAnchor();
                         break;
                     }
                     return;
                 }
-                Instruction(line);
+                if(mode == Mode.Array)
+                {
+                    ArrayLine(line);
+                }
+                else
+                {
+                    Instruction(line);
+                }
                 return;
         }
 
@@ -148,30 +189,30 @@ public partial class RelicAssembler
         mode = Mode.Top;
     }
 
-    private void EnterFunction(ReadOnlyMemory<char> name)
+    private void EnterAnchor(ReadOnlyMemory<char> name, Mode mode)
     {
         var anchor = Program.Memory.AddAnchor();
         BindSymbol(name, new(anchor));
         activeAnchor = anchor;
         anchorIndex = default;
-        mode = Mode.Function;
+        this.mode = mode;
         EnterScope();
     }
 
-    private void ExitFunction()
+    private void ExitAnchor()
     {
-        FlushInstructions();
+        FlushElements();
         ExitScope();
     }
 
-    private void FlushInstructions()
+    private void FlushElements()
     {
         var anchor = activeAnchor!;
         foreach(var (type, index) in anchorIndex)
         {
             if(!anchor.Memory.Resize(new(anchor, type, index)))
             {
-                throw new InvalidOperationException("Function does not fit in memory.");
+                throw new InvalidOperationException("Block does not fit in memory.");
             }
         }
     }
