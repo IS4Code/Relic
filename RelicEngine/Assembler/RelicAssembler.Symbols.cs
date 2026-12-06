@@ -158,6 +158,11 @@ partial class RelicAssembler
         {
             throw new ArgumentException($"The type of '{key}' must be specified before it is defined.", nameof(type));
         }
+        if(slotType is { PrimitiveType: PrimitiveType.Modular, Size: { IsZero: false } slotModulus })
+        {
+            // Inferred type was not parsed
+            Program.Memory.RegisterModulus(slotModulus);
+        }
         // May be defined later, restricted to a single value
         var unresolved = CurrentScope.UnresolvedBindings;
         if(!unresolved.TryGetValue(key, out var list))
@@ -171,11 +176,11 @@ partial class RelicAssembler
     private static void ResolveBinding(string key, LogicalAddress address, BindingDefinition definition)
     {
         var source = definition.Data;
-        if(source.Length != Typed<BigInteger>.One(address.Type, BigInteger.One))
+        if(source.Length != Typed<BigInteger>.One(address.PrimitiveType, BigInteger.One))
         {
-            throw new ArgumentException($"'{key}' must be defined as exactly one {address.Type} literal when used prior to definition.", nameof(definition));
+            throw new ArgumentException($"'{key}' must be defined as exactly one {address.PrimitiveType} literal when used prior to definition.", nameof(definition));
         }
-        Block.Copy(source[address.Type], 0, address.Anchor![address.Type], address.Index, 1);
+        Block.Copy(source[address.PrimitiveType], 0, address.Anchor![address.PrimitiveType], address.Index, 1);
     }
 
     sealed class Scope

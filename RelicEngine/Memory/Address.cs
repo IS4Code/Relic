@@ -1,13 +1,16 @@
 ﻿using System;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using RelicEngine.Execution;
 
 namespace RelicEngine.Memory;
 
 [StructLayout(LayoutKind.Auto)]
-public readonly record struct LogicalAddress(Anchor? Anchor, PrimitiveType Type, BigInteger Index)
+public readonly record struct LogicalAddress(Anchor? Anchor, OperandType Type, BigInteger Index)
 {
     public static readonly LogicalAddress Null = default;
+
+    public PrimitiveType PrimitiveType => Type.PrimitiveType;
 
     public bool IsNull => Anchor is null;
 }

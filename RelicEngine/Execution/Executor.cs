@@ -28,7 +28,7 @@ public abstract class Executor(LogicalMemory memory)
                 }
                 break;
             case OpCode.SysCall or OpCode.SysJump:
-                if(operands.Length > 0 && operands[0].Type == PrimitiveType.Symbolic && Memory.Read<Symbol>(operands[0]) is { } system)
+                if(operands.Length > 0 && operands[0].PrimitiveType == PrimitiveType.Symbolic && Memory.Read<Symbol>(operands[0]) is { } system)
                 {
                     SystemCall(system, operands[1..]);
                 }
@@ -38,12 +38,18 @@ public abstract class Executor(LogicalMemory memory)
                 }
                 break;
             case OpCode.Add or OpCode.Sub or OpCode.Mul or OpCode.Div or OpCode.Mod:
-                Arithmetic(opcode, operands);
+                Binary(opcode, operands);
+                break;
+            case OpCode.Incr or OpCode.Decr or OpCode.Neg or OpCode.Inv:
+                Unary(opcode, operands);
+                break;
+            case OpCode.Gt or OpCode.Gte or OpCode.Lt or OpCode.Lte or OpCode.Eq or OpCode.Neq:
+                Relational(opcode, operands);
                 break;
             case OpCode.Copy:
                 Copy(operands);
                 break;
-            case OpCode.ReDim or OpCode.ReDimAdd or OpCode.ReDimSubtract:
+            case OpCode.ReDim or OpCode.ReDimAdd or OpCode.ReDimSub:
                 ReDim(opcode, operands);
                 break;
             case OpCode.GetDim:
@@ -62,7 +68,7 @@ public abstract class Executor(LogicalMemory memory)
 
     private Anchor? ReadTarget(Span<LogicalAddress> operands)
     {
-        return operands.Length > 0 && operands[0].Type == PrimitiveType.Symbolic && Memory.Read<Symbol>(operands[0])?.Value is Anchor target ? target : null;
+        return operands.Length > 0 && operands[0].PrimitiveType == PrimitiveType.Symbolic && Memory.Read<Symbol>(operands[0])?.Value is Anchor target ? target : null;
     }
 
     private Anchor? ReadAnchor(LogicalAddress address)
@@ -77,11 +83,11 @@ public abstract class Executor(LogicalMemory memory)
             return;
         }
         var (destination, target) = (operands[0], operands[1]);
-        if(!IsInteger(destination.Type) || ReadAnchor(target) is not { } anchor)
+        if(!IsInteger(destination.PrimitiveType) || ReadAnchor(target) is not { } anchor)
         {
             return;
         }
-        WriteNumber(destination, anchor.Extent[target.Type]);
+        WriteNumber(destination, anchor.Extent[target.PrimitiveType]);
     }
 
     protected virtual void ReDim(OpCode opcode, Span<LogicalAddress> operands)
@@ -93,7 +99,7 @@ public abstract class Executor(LogicalMemory memory)
         var (target, source) = (operands[0], operands[1]);
         if(
             ReadAnchor(target) is not { } anchor ||
-            !IsInteger(source.Type) ||
+            !IsInteger(source.PrimitiveType) ||
             Memory.Read<BigInteger>(source) is not { } value
         )
         {
@@ -107,21 +113,21 @@ public abstract class Executor(LogicalMemory memory)
             case OpCode.ReDimAdd:
                 Memory.ResizeBy(new(anchor, target.Type, value));
                 break;
-            case OpCode.ReDimSubtract:
+            case OpCode.ReDimSub:
                 Memory.ResizeBy(new(anchor, target.Type, -value));
                 break;
         }
     }
 
-    protected virtual void Arithmetic(OpCode opcode, Span<LogicalAddress> operands)
+    protected virtual void Binary(OpCode opcode, Span<LogicalAddress> operands)
     {
         if(operands.Length <= 2)
         {
             return;
         }
         var destination = operands[0];
-        var type = destination.Type;
-        if(!IsSupported(opcode, type) || ReadNumber(destination, type) is not { } value)
+        var type = destination.PrimitiveType;
+        if(ReadNumber(destination, type) is not { } value)
         {
             return;
         }
@@ -143,6 +149,111 @@ public abstract class Executor(LogicalMemory memory)
         WriteNumber(destination, value);
     }
 
+    protected virtual void Unary(OpCode opcode, Span<LogicalAddress> operands)
+    {
+        if(operands.Length < 2)
+        {
+            return;
+        }
+        var (destination, source) = (operands[0], operands[1]);
+        var type = destination.PrimitiveType;
+        if(ReadNumber(source, type) is not { } value)
+        {
+            return;
+        }
+        BigInteger? result = opcode switch {
+            OpCode.Incr => value + 1,
+            OpCode.Decr => value - 1,
+            OpCode.Neg => -value,
+            OpCode.Inv => (type == PrimitiveType.Fractional ? fractionalMask : BigInteger.One) - value,
+            _ => null
+        };
+        if(result is { } written)
+        {
+            WriteNumber(destination, written);
+        }
+    }
+
+    protected virtual void Relational(OpCode opcode, Span<LogicalAddress> operands)
+    {
+        if(operands.Length <= 2)
+        {
+            return;
+        }
+        var destination = operands[0];
+        if(!IsInteger(destination.PrimitiveType) || Memory.Read<BigInteger>(destination) is not { } value)
+        {
+            return;
+        }
+        Comparand? previous = null;
+        for(int i = 1; i < operands.Length; i++)
+        {
+            if(ReadComparand(operands[i]) is not { } next)
+            {
+                continue;
+            }
+            if(previous is { } last)
+            {
+                bool result = Compare(opcode, last, next);
+                if(i == 2)
+                {
+                    value = result ? BigInteger.One : BigInteger.Zero;
+                }
+                else if(!result)
+                {
+                    value &= ~BigInteger.One;
+                }
+            }
+            previous = next;
+        }
+        WriteNumber(destination, value);
+    }
+
+    private readonly record struct Comparand(OperandType Type, BigInteger Number, Symbol Symbol);
+
+    private Comparand? ReadComparand(LogicalAddress address)
+    {
+        switch(address.PrimitiveType)
+        {
+            case PrimitiveType.Integer or PrimitiveType.Modular:
+                return Memory.Read<BigInteger>(address) is { } integer ? new(address.Type, integer, default) : null;
+            case PrimitiveType.Fractional:
+                return Memory.Read<Fractional>(address) is { } fractional ? new(address.Type, fractional.Value, default) : null;
+            case PrimitiveType.Symbolic:
+                return Memory.Read<Symbol>(address) is { } symbol ? new(address.Type, default, symbol) : null;
+            default:
+                return null;
+        }
+    }
+
+    private bool Compare(OpCode opcode, Comparand a, Comparand b)
+    {
+        return opcode switch {
+            OpCode.Gt => a.Number > b.Number,
+            OpCode.Gte => a.Number >= b.Number,
+            OpCode.Lt => a.Number < b.Number,
+            OpCode.Lte => a.Number <= b.Number,
+            OpCode.Eq => AreEqual(a, b),
+            OpCode.Neq => !AreEqual(a, b),
+            _ => false
+        };
+    }
+
+    private bool AreEqual(Comparand a, Comparand b)
+    {
+        switch(a.Type.PrimitiveType)
+        {
+            case PrimitiveType.Symbolic:
+                return a.Symbol.Equals(b.Symbol);
+            case PrimitiveType.Modular:
+                // Congruence
+                var modulus = a.Type.Size.IsZero ? Memory.CommonModulus : a.Type.Size;
+                return (a.Number - b.Number) % modulus == 0;
+            default:
+                return a.Number == b.Number;
+        }
+    }
+
     protected virtual void Copy(Span<LogicalAddress> operands)
     {
         if(operands.Length < 2)
@@ -150,28 +261,17 @@ public abstract class Executor(LogicalMemory memory)
             return;
         }
         var (destination, source) = (operands[0], operands[1]);
-        if(destination.Type == PrimitiveType.Symbolic)
+        if(destination.PrimitiveType == PrimitiveType.Symbolic)
         {
-            if(source.Type == PrimitiveType.Symbolic && Memory.Read<Symbol>(source) is { } symbol && Memory.Resolve<Symbol>(destination) is { } target)
+            if(source.PrimitiveType == PrimitiveType.Symbolic && Memory.Read<Symbol>(source) is { } symbol && Memory.Resolve<Symbol>(destination) is { } target)
             {
                 target.Value = symbol;
             }
         }
-        else if(ReadNumber(source, destination.Type) is { } value)
+        else if(ReadNumber(source, destination.PrimitiveType) is { } value)
         {
             WriteNumber(destination, value);
         }
-    }
-
-    private static bool IsSupported(OpCode opcode, PrimitiveType type)
-    {
-        // Only those with unambiguous definition
-        return type switch {
-            PrimitiveType.Integer => true,
-            PrimitiveType.Modular => opcode is OpCode.Add or OpCode.Sub,
-            PrimitiveType.Fractional => opcode is OpCode.Mul,
-            _ => false
-        };
     }
 
     private BigInteger? Apply(OpCode opcode, PrimitiveType type, BigInteger a, BigInteger b)
@@ -196,9 +296,9 @@ public abstract class Executor(LogicalMemory memory)
     {
         if(type == PrimitiveType.Fractional)
         {
-            return address.Type == PrimitiveType.Fractional && Memory.Read<Fractional>(address) is { } fractional ? fractional.Value : null;
+            return address.PrimitiveType == PrimitiveType.Fractional && Memory.Read<Fractional>(address) is { } fractional ? fractional.Value : null;
         }
-        return IsInteger(address.Type) ? Memory.Read<BigInteger>(address) : null;
+        return IsInteger(address.PrimitiveType) ? Memory.Read<BigInteger>(address) : null;
     }
 
     protected static bool IsInteger(PrimitiveType type)
@@ -208,7 +308,7 @@ public abstract class Executor(LogicalMemory memory)
 
     private void WriteNumber(LogicalAddress address, BigInteger value)
     {
-        var type = address.Type;
+        var type = address.PrimitiveType;
         value = Wrap(type, value);
         switch(type)
         {

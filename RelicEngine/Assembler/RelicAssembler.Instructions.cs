@@ -27,16 +27,31 @@ partial class RelicAssembler
     const string group = @"([^][]|(?<open>\[)|(?<-open>\]))*(?(open)(?!))";
 
     static readonly InstructionRegistry instructions = new() {
-        { $@"{op}={op}", OpCode.Copy },
         { $@"{op}={op}(\+{op})+", OpCode.Add },
         { $@"{op}={op}(-{op})+", OpCode.Sub },
         { $@"{op}={op}(\*{op})+", OpCode.Mul },
         { $@"{op}={op}(/{op})+", OpCode.Div },
         { $@"{op}={op}(%{op})+", OpCode.Mod },
+        { $@"{op}={op}(>{op})+", OpCode.Gt },
+        { $@"{op}={op}(>={op})+", OpCode.Gte },
+        { $@"{op}={op}(<{op})+", OpCode.Lt },
+        { $@"{op}={op}(<={op})+", OpCode.Lte },
+        { $@"{op}={op}(=={op})+", OpCode.Eq },
+        { $@"{op}={op}(!={op})+", OpCode.Neq },
         { $@"{op}\+={op}(\+{op})*", OpCode.Add, true },
         { $@"{op}-={op}(\+{op})*", OpCode.Sub, true },
         { $@"{op}\*={op}(\*{op})*", OpCode.Mul, true },
         { $@"{op}/={op}(\*{op})*", OpCode.Div, true },
+        { $@"{op}={op}\+{ws}", OpCode.Incr },
+        { $@"{op}={op}-{ws}", OpCode.Decr },
+        // Before copy, which would take -x as an atom; -5 stays a negative literal
+        { $@"{op}={ws}-(?!\d){op}", OpCode.Neg },
+        { $@"{op}={ws}\^{op}", OpCode.Inv },
+        { $@"{op}\+\+{ws}", OpCode.Incr, true },
+        { $@"{op}--{ws}", OpCode.Decr, true },
+        { $@"{op}=-{ws}", OpCode.Neg, true },
+        { $@"{op}=\^{ws}", OpCode.Inv, true },
+        { $@"{op}={op}", OpCode.Copy },
         { $@"{op}\({ws}\){ws}", OpCode.Call },
         { $@":{ws}{op}\({ws}\){ws}", OpCode.Jump },
         { $@"{op}\({op}\){ws}", OpCode.SysCall },
@@ -44,9 +59,11 @@ partial class RelicAssembler
         { $@"{ws}:{ws}", OpCode.Ret },
         { $@"{ws}\#{op}={op}", OpCode.ReDim },
         { $@"{ws}\#{op}\+={op}", OpCode.ReDimAdd },
-        { $@"{ws}\#{op}-={op}", OpCode.ReDimSubtract },
+        { $@"{ws}\#{op}-={op}", OpCode.ReDimSub },
         { $@"{op}={ws}\#{op}", OpCode.GetDim }
     };
+
+    static readonly OperandType booleanType = new(PrimitiveType.Modular, 2);
 
     static readonly Regex condRegex = new($@"^{op}\?{ws}", regexOptions);
     static readonly Regex instructionRegex = instructions.Regex;
@@ -94,16 +111,17 @@ partial class RelicAssembler
         var operands = new List<OperandDefinition>();
         if(condition is { } conditionOperand)
         {
-            operands.Add(ParseOperandDefinition(conditionOperand.operand, conditionOperand.type));
+            operands.Add(ParseOperandDefinition(conditionOperand.operand, conditionOperand.type, null, booleanType));
         }
         var operandCaptures = instr.Groups["op"].Captures;
         var typeCaptures = instr.Groups["type"].Captures;
-        var info = OpCodeInfo.Get(code, operandCaptures.Count);
+        bool duplicated = (flags & InstructionFlags.Reflexive) != 0;
         for(int i = 0; i < operandCaptures.Count; i++)
         {
             var operandText = instruction.Slice(operandCaptures[i].ValueSpan);
             var typeText = instruction.Slice(typeCaptures[i].ValueSpan);
-            operands.Add(ParseOperandDefinition(operandText, typeText, info.GetOperandOverride(i), info.GetOperandDefault(i)));
+            int operandIndex = duplicated && i > 0 ? i + 1 : i;
+            operands.Add(ParseOperandDefinition(operandText, typeText, OpCodeInfo.GetOverrideType(code, operandIndex), OpCodeInfo.GetInferredType(code, operandIndex)));
         }
 
         var definition = new Instruction(
@@ -111,6 +129,10 @@ partial class RelicAssembler
             new(CollectionsMarshal.AsSpan(operands)),
             flags
         );
+        if(!OpCodeInfo.IsValid(definition, out _))
+        {
+            throw new ArgumentException($"'{instruction}' has operand types that are not valid for {code}.", nameof(instruction));
+        }
         anchor.SymbolicBlock.Write(instructionSlot, new(definition));
     }
 

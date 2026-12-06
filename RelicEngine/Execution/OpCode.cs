@@ -1,4 +1,6 @@
-﻿using System.Collections.Immutable;
+﻿using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
 
 namespace RelicEngine.Execution;
 
@@ -16,51 +18,214 @@ public enum OpCode
     Div,
     Mod,
 
+    Incr,
+    Decr,
+    Neg,
+    Inv,
+
+    Gt,
+    Gte,
+    Lt,
+    Lte,
+    Eq,
+    Neq,
+
     Copy,
 
     ReDim,
     ReDimAdd,
-    ReDimSubtract,
+    ReDimSub,
     GetDim
 }
 
 public sealed class OpCodeInfo
 {
-    static readonly OpCodeInfo empty = new([], []);
+    static readonly OperandType anyModular = PrimitiveType.Modular;
+    static readonly OperandType boolean = new(PrimitiveType.Modular, 2);
 
+    static readonly OpCodeOperandInfo integer = new(PrimitiveType.Integer);
+    static readonly OpCodeOperandInfo modular = new(anyModular);
+    static readonly OpCodeOperandInfo fractional = new(PrimitiveType.Fractional);
+    static readonly OpCodeOperandInfo symbolic = new(PrimitiveType.Symbolic);
+    static readonly OpCodeOperandInfo booleanResult = new(boolean);
+    static readonly OpCodeOperandInfo any = new(null);
+    static readonly OpCodeOperandInfo anchor = new(null, PrimitiveType.Symbolic);
+
+    static readonly OpCodeInfo[] none = { new([], false) };
+    static readonly OpCodeInfo[] target = { new([symbolic], false) };
+    static readonly OpCodeInfo[] systemCall = { new([symbolic, any], false) };
+    static readonly OpCodeInfo[] ring = Uniform(3, true, integer, modular);
+    static readonly OpCodeInfo[] multiplication = Uniform(3, true, integer, modular, fractional);
+    static readonly OpCodeInfo[] division = Uniform(3, true, integer);
+    static readonly OpCodeInfo[] unary = Uniform(2, false, integer, modular);
+    static readonly OpCodeInfo[] inversion = Uniform(2, false, integer, modular, fractional);
+    static readonly OpCodeInfo[] ordering = Relational(integer, fractional);
+    static readonly OpCodeInfo[] equality = Relational(integer, modular, fractional, symbolic);
+    static readonly OpCodeInfo[] copy = Uniform(2, false, integer, modular, fractional, symbolic);
+    
     // Target is symbol, extent is integer
-    static readonly OpCodeInfo redim = new([PrimitiveType.Symbolic], [null, PrimitiveType.Integer]);
-    static readonly OpCodeInfo getDim = new([null, PrimitiveType.Symbolic], [PrimitiveType.Integer]);
+    static readonly OpCodeInfo[] redim = { new([anchor, integer], false) };
+    static readonly OpCodeInfo[] getDim = { new([integer, anchor], false) };
 
-    static readonly OpCodeInfo symbolicTarget = new([], [PrimitiveType.Symbolic]);
+    readonly OpCodeOperandInfo[] operands;
 
-    public ImmutableArray<OperandType?> OperandOverrides { get; }
-    public ImmutableArray<OperandType?> OperandDefaults { get; }
+    public bool Variadic { get; }
+    public int OperandCount => operands.Length;
 
-    private OpCodeInfo(ImmutableArray<OperandType?> overrides, ImmutableArray<OperandType?> defaults)
+    public OpCodeOperandInfo this[int operandIndex] => operands.Length == 0 ? any : operands[Math.Min(operandIndex, operands.Length - 1)];
+
+    private OpCodeInfo(OpCodeOperandInfo[] operands, bool variadic)
     {
-        OperandOverrides = overrides;
-        OperandDefaults = defaults;
+        this.operands = operands;
+        Variadic = variadic;
     }
 
-    public OperandType? GetOperandOverride(int operand)
+    private static OpCodeInfo[] Uniform(int count, bool variadic, params OpCodeOperandInfo[] types)
     {
-        return operand < OperandOverrides.Length ? OperandOverrides[operand] : null;
+        var results = new OpCodeInfo[types.Length];
+        for(int i = 0; i < types.Length; i++)
+        {
+            var type = types[i];
+            var operands = new OpCodeOperandInfo[3];
+            for(int j = 0; j < count; j++)
+            {
+                operands[j] = type;
+            }
+            results[i] = new(operands, variadic);
+        }
+        return results;
     }
 
-    public OperandType? GetOperandDefault(int operand)
+    private static OpCodeInfo[] Relational(params OpCodeOperandInfo[] types)
     {
-        return operand < OperandDefaults.Length ? OperandDefaults[operand] : null;
+        var results = new OpCodeInfo[types.Length];
+        for(int i = 0; i < types.Length; i++)
+        {
+            var type = types[i];
+            results[i] = new([booleanResult, type, type], true);
+        }
+        return results;
     }
 
-    public static OpCodeInfo Get(OpCode opCode, int operandCount)
+    public static ReadOnlySpan<OpCodeInfo> Get(OpCode opCode)
     {
-        // Operand count used for variadic instructions
-        return opCode switch {
-            OpCode.Call or OpCode.Jump or OpCode.SysCall or OpCode.SysJump => symbolicTarget,
-            OpCode.ReDim or OpCode.ReDimAdd or OpCode.ReDimSubtract => redim,
+        return (opCode switch {
+            OpCode.Ret => none,
+            OpCode.Call or OpCode.Jump => target,
+            OpCode.SysCall or OpCode.SysJump => systemCall,
+            OpCode.Add or OpCode.Sub => ring,
+            OpCode.Mul => multiplication,
+            OpCode.Div or OpCode.Mod => division,
+            OpCode.Incr or OpCode.Decr or OpCode.Neg => unary,
+            OpCode.Inv => inversion,
+            OpCode.Gt or OpCode.Gte or OpCode.Lt or OpCode.Lte => ordering,
+            OpCode.Eq or OpCode.Neq => equality,
+            OpCode.Copy => copy,
+            OpCode.ReDim or OpCode.ReDimAdd or OpCode.ReDimSub => redim,
             OpCode.GetDim => getDim,
-            _ => empty
-        };
+            _ => Array.Empty<OpCodeInfo>()
+        }).AsSpan();
     }
+
+    public static PrimitiveType? GetOverrideType(OpCode opCode, int operandIndex)
+    {
+        return IfAllEqual(opCode, operandIndex, static info => info.OverrideType);
+    }
+
+    public static OperandType? GetInferredType(OpCode opCode, int operandIndex)
+    {
+        return IfAllEqual(opCode, operandIndex, static info => info.ValidType);
+    }
+
+    private static T? IfAllEqual<T>(OpCode opCode, int operandIndex, Func<OpCodeOperandInfo, T?> selector) where T : struct
+    {
+        T? result = null;
+        foreach(var info in Get(opCode))
+        {
+            if(selector(info[operandIndex]) is not { } value || (result is { } previous && !previous.Equals(value)))
+            {
+                return null;
+            }
+            result = value;
+        }
+        return result;
+    }
+
+    public static bool IsValidCondition(OperandType type)
+    {
+        return type == boolean;
+    }
+
+    public static bool IsValid(Instruction instruction, [MaybeNullWhen(false)] out OpCodeInfo matchingInfo)
+    {
+        if(instruction.Conditional && (instruction.Operands.Count == 0 || !IsValidCondition(instruction.Operands[0].Type)))
+        {
+            matchingInfo = null;
+            return false;
+        }
+        foreach(var info in Get(instruction.OpCode))
+        {
+            if(info.IsValidCore(instruction))
+            {
+                matchingInfo = info;
+                return true;
+            }
+        }
+        matchingInfo = null;
+        return false;
+    }
+
+    public static int GetOperandIndex(Instruction instruction, int operand)
+    {
+        return instruction.Reflexive && operand > 0 ? operand + 1 : operand;
+    }
+
+    private bool IsValidCore(Instruction instruction)
+    {
+        var operands = instruction.Operands;
+        int start = instruction.Conditional ? 1 : 0;
+        int count = operands.Count - start;
+        if(instruction.Reflexive)
+        {
+            if(count == 0)
+            {
+                return false;
+            }
+            count++;
+        }
+        if(Variadic ? count < OperandCount : count != OperandCount)
+        {
+            return false;
+        }
+        // Modulars of unspecified size must all agree
+        var modulus = BigInteger.Zero;
+        for(int slot = 0; slot < count; slot++)
+        {
+            // Duplicate the first operand if reflexive
+            var type = operands[start + (instruction.Reflexive && slot > 0 ? slot - 1 : slot)].Type;
+            if(this[slot].ValidType is not { } valid)
+            {
+                continue;
+            }
+            if(type.PrimitiveType != valid.PrimitiveType || (!valid.Size.IsZero && type.Size != valid.Size))
+            {
+                return false;
+            }
+            if(type.PrimitiveType == PrimitiveType.Modular && valid.Size.IsZero)
+            {
+                if(!modulus.IsZero && modulus != type.Size)
+                {
+                    return false;
+                }
+                modulus = type.Size;
+            }
+        }
+        return true;
+    }
+}
+
+public sealed class OpCodeOperandInfo(OperandType? validType, PrimitiveType? overrideType = null)
+{
+    public PrimitiveType? OverrideType => overrideType;
+    public OperandType? ValidType => validType;
 }

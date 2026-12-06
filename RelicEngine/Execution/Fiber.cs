@@ -39,22 +39,19 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
             operandsBuffer.Clear();
             var operandDefinitions = instruction.Operands;
             int operandsStart = instruction.Conditional ? 1 : 0;
-            var info = OpCodeInfo.Get(instruction.OpCode, operandDefinitions.Count - operandsStart);
+            if(!OpCodeInfo.IsValid(instruction, out var info))
+            {
+                // Invalid - skip all operands
+                SkipOperands(instruction, 0, null);
+                continue;
+            }
             if(instruction.Conditional)
             {
                 var conditionAddress = ReadOperand(operandDefinitions[0]);
-                if(
-                    !IsInteger(conditionAddress.Type) ||
-                    Memory.Read<BigInteger>(conditionAddress) is not { } condition ||
-                    condition.IsEven
-                )
+                if(Memory.Read<BigInteger>(conditionAddress) is not { } condition || condition.IsEven)
                 {
                     // Disabled - skip remaining operands
-                    for(int i = 1; i < operandDefinitions.Count; i++)
-                    {
-                        var definition = operandDefinitions[i];
-                        SkipOperand(info.GetOperandOverride(i - operandsStart) is { } overridden ? definition with { Type = overridden } : definition);
-                    }
+                    SkipOperands(instruction, 1, info);
                     continue;
                 }
             }
@@ -62,8 +59,8 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
             for(int i = operandsStart; i < operandDefinitions.Count; i++)
             {
                 var definition = operandDefinitions[i];
-                var address = info.GetOperandOverride(i - operandsStart) is { } overridden
-                    ? ReadOperand(definition with { Type = overridden }) with { Type = definition.Type.PrimitiveType }
+                var address = info[OpCodeInfo.GetOperandIndex(instruction, i - operandsStart)].OverrideType is { } overridden
+                    ? ReadOperand(definition with { Type = overridden }) with { Type = definition.Type }
                     : ReadOperand(definition);
                 operandsBuffer.Add(address);
                 if(i == operandsStart && instruction.Reflexive)
@@ -96,7 +93,7 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         if(
             target.Value is Action<Anchor> action &&
             arguments.Length > 0 &&
-            arguments[0].Type == PrimitiveType.Symbolic &&
+            arguments[0].PrimitiveType == PrimitiveType.Symbolic &&
             Memory.Read<Symbol>(arguments[0])?.Value is Anchor anchor
         )
         {
@@ -122,6 +119,24 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         callStack.RemoveAt(callStack.Count - 1);
     }
 
+    private void SkipOperands(Instruction instruction, int start, OpCodeInfo? info)
+    {
+        var operandDefinitions = instruction.Operands;
+        int operandsStart = instruction.Conditional ? 1 : 0;
+        for(int i = start; i < operandDefinitions.Count; i++)
+        {
+            var definition = operandDefinitions[i];
+            if(i < operandsStart)
+            {
+                SkipOperand(definition);
+                continue;
+            }
+            int operandIndex = OpCodeInfo.GetOperandIndex(instruction, i - operandsStart);
+            var overridden = info is not null ? info[operandIndex].OverrideType : OpCodeInfo.GetOverrideType(instruction.OpCode, operandIndex);
+            SkipOperand(overridden is { } type ? definition with { Type = type } : definition);
+        }
+    }
+
     private BigInteger? ReadInteger(OperandSource? source, ref bool invalid)
     {
         if(source is null)
@@ -138,7 +153,7 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
 
     private LogicalAddress ReadOperand(OperandDefinition definition)
     {
-        var type = definition.Type.PrimitiveType;
+        var type = definition.Type;
         if(definition.Source.Data is not { } data)
         {
             // Immediate - address comes from constant block
@@ -155,7 +170,7 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
 
         if(invalid || anchorSymbol?.Value is not Anchor anchor)
         {
-            return LogicalAddress.Null;
+            return LogicalAddress.Null with { Type = type };
         }
 
         return new(anchor, type, offset + row * stride);

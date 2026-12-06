@@ -48,7 +48,7 @@ public class Anchor
     public Block GetBlock(LogicalAddress address)
     {
         // TODO Fibers
-        return this[address.Type];
+        return this[address.PrimitiveType];
     }
 
     internal Block this[PrimitiveType type] => type switch {

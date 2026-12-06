@@ -104,7 +104,7 @@ public class LogicalMemory
 
     private bool ResizeMemory(LogicalAddress logicalAddress, Block block, BigInteger oldLength, BigInteger oldExtent)
     {
-        ref BigInteger size = ref this.size[logicalAddress.Type];
+        ref BigInteger size = ref this.size[logicalAddress.PrimitiveType];
         var newSize = size + (block.Length - oldLength);
         if(!IntegerInBounds(newSize))
         {
