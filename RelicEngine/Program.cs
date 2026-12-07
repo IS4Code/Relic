@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Numerics;
 using System.Text;
+using RelicEngine.Execution;
 using RelicEngine.Memory;
 
 namespace RelicEngine;
@@ -17,12 +18,20 @@ public class Program
     public Program()
     {
         SymbolRegistry["null"] = Symbol.Null;
-        SymbolRegistry["print"] = new(new Action<Anchor>(Print));
+        SymbolRegistry["print"] = new(new SystemFunction(Print));
+        foreach(var opCode in Enum.GetValues<OpCode>())
+        {
+            // Intrinsics
+            SymbolRegistry[opCode.ToString().ToLowerInvariant()] = SymbolCache.OpCodes[opCode];
+        }
     }
 
-    private void Print(Anchor anchor)
+    private void Print(ReadOnlySpan<LogicalAddress> arguments, Executor executor)
     {
-        Output.Write(ReadString(anchor));
+        if(arguments.Length > 0 && arguments[0].PrimitiveType == PrimitiveType.Symbolic && executor.Memory.Read<Symbol>(arguments[0])?.Value is Anchor anchor)
+        {
+            Output.Write(ReadString(anchor));
+        }
     }
 
     private static string ReadString(Anchor anchor)

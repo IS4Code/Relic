@@ -9,8 +9,6 @@ public enum OpCode
     Ret,
     Call,
     Jump,
-    SysCall,
-    SysJump,
 
     Add,
     Sub,
@@ -52,8 +50,8 @@ public sealed class OpCodeInfo
     static readonly OpCodeOperandInfo anchor = new(null, PrimitiveType.Symbolic);
 
     static readonly OpCodeInfo[] none = { new([], false) };
-    static readonly OpCodeInfo[] target = { new([symbolic], false) };
-    static readonly OpCodeInfo[] systemCall = { new([symbolic, any], false) };
+    // Target first
+    static readonly OpCodeInfo[] call = { new([symbolic], false), new([symbolic, any], true) };
     static readonly OpCodeInfo[] ring = Uniform(3, true, integer, modular);
     static readonly OpCodeInfo[] multiplication = Uniform(3, true, integer, modular, fractional);
     static readonly OpCodeInfo[] division = Uniform(3, true, integer);
@@ -86,7 +84,7 @@ public sealed class OpCodeInfo
         for(int i = 0; i < types.Length; i++)
         {
             var type = types[i];
-            var operands = new OpCodeOperandInfo[3];
+            var operands = new OpCodeOperandInfo[count];
             for(int j = 0; j < count; j++)
             {
                 operands[j] = type;
@@ -111,8 +109,7 @@ public sealed class OpCodeInfo
     {
         return (opCode switch {
             OpCode.Ret => none,
-            OpCode.Call or OpCode.Jump => target,
-            OpCode.SysCall or OpCode.SysJump => systemCall,
+            OpCode.Call or OpCode.Jump => call,
             OpCode.Add or OpCode.Sub => ring,
             OpCode.Mul => multiplication,
             OpCode.Div or OpCode.Mod => division,

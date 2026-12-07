@@ -128,6 +128,20 @@ partial class RelicAssembler
         return null;
     }
 
+    private OpCode? FindIntrinsic(ReadOnlyMemory<char> operandText, ReadOnlyMemory<char> typeText)
+    {
+        if(
+            !identifierRegex.IsMatch(operandText.Span) ||
+            !(typeText.IsEmpty || typeText.Span is "s") ||
+            FindBinding(bindingsNameTable.Add(operandText)) is not { Operand: { Type.PrimitiveType: PrimitiveType.Symbolic, Source.Data: null } operand } binding
+        )
+        {
+            return null;
+        }
+        var cursor = default(Typed<BigInteger>);
+        return ReadValue<Symbol>(EvaluateOperand(operand, binding.Data, ref cursor))?.Value as OpCode?;
+    }
+
     private OperandSource UseBinding(ReadOnlyMemory<char> name, ref OperandType? type, OperandType? inferredType = null)
     {
         var key = bindingsNameTable.Add(name);

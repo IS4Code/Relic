@@ -52,10 +52,8 @@ partial class RelicAssembler
         { $@"{op}=-{ws}", OpCode.Neg, true },
         { $@"{op}=\^{ws}", OpCode.Inv, true },
         { $@"{op}={op}", OpCode.Copy },
-        { $@"{op}\({ws}\){ws}", OpCode.Call },
-        { $@":{ws}{op}\({ws}\){ws}", OpCode.Jump },
-        { $@"{op}\({op}\){ws}", OpCode.SysCall },
-        { $@"{ws}:{ws}{op}\({op}\){ws}", OpCode.SysJump },
+        { $@"({op}(,{op})*=)?(?<target>{op})\(({op}(,{op})*|{ws})\){ws}", OpCode.Call },
+        { $@"{ws}:({op}(,{op})*=)?(?<target>{op})\(({op}(,{op})*|{ws})\){ws}", OpCode.Jump },
         { $@"{ws}:{ws}", OpCode.Ret },
         { $@"{ws}\#{op}={op}", OpCode.ReDim },
         { $@"{ws}\#{op}\+={op}", OpCode.ReDimAdd },
@@ -105,6 +103,31 @@ partial class RelicAssembler
             throw new InvalidOperationException("Instruction cannot be parsed.");
         }
 
+        var operandCaptures = instr.Groups["op"].Captures;
+        var typeCaptures = instr.Groups["type"].Captures;
+        var operandTexts = new List<(ReadOnlyMemory<char> operand, ReadOnlyMemory<char> type)>(operandCaptures.Count);
+        var target = instr.Groups["target"];
+        for(int i = 0; i < operandCaptures.Count; i++)
+        {
+            var operandText = (instruction.Slice(operandCaptures[i].ValueSpan), instruction.Slice(typeCaptures[i].ValueSpan));
+            if(target.Success && operandCaptures[i].Index >= target.Index && operandCaptures[i].Index < target.Index + target.Length)
+            {
+                // Move call target to start
+                operandTexts.Insert(0, operandText);
+            }
+            else
+            {
+                operandTexts.Add(operandText);
+            }
+        }
+
+        if(code == OpCode.Call && FindIntrinsic(operandTexts[0].operand, operandTexts[0].type) is { } intrinsic)
+        {
+            // Inlined
+            code = intrinsic;
+            operandTexts.RemoveAt(0);
+        }
+
         var anchor = activeAnchor!;
         var instructionSlot = anchorIndex.Symbolic++;
 
@@ -113,13 +136,10 @@ partial class RelicAssembler
         {
             operands.Add(ParseOperandDefinition(conditionOperand.operand, conditionOperand.type, null, booleanType));
         }
-        var operandCaptures = instr.Groups["op"].Captures;
-        var typeCaptures = instr.Groups["type"].Captures;
         bool duplicated = (flags & InstructionFlags.Reflexive) != 0;
-        for(int i = 0; i < operandCaptures.Count; i++)
+        for(int i = 0; i < operandTexts.Count; i++)
         {
-            var operandText = instruction.Slice(operandCaptures[i].ValueSpan);
-            var typeText = instruction.Slice(typeCaptures[i].ValueSpan);
+            var (operandText, typeText) = operandTexts[i];
             int operandIndex = duplicated && i > 0 ? i + 1 : i;
             operands.Add(ParseOperandDefinition(operandText, typeText, OpCodeInfo.GetOverrideType(code, operandIndex), OpCodeInfo.GetInferredType(code, operandIndex)));
         }

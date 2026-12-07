@@ -6,36 +6,17 @@ namespace RelicEngine.Execution;
 
 public abstract class Executor(LogicalMemory memory)
 {
-    protected LogicalMemory Memory => memory;
+    public LogicalMemory Memory => memory;
 
-    public void Execute(OpCode opcode, Span<LogicalAddress> operands)
+    public void Execute(OpCode opcode, ReadOnlySpan<LogicalAddress> operands)
     {
         switch(opcode)
         {
             case OpCode.Ret:
                 Return();
                 break;
-            case OpCode.Call:
-                if(ReadTarget(operands) is { } callee)
-                {
-                    Call(callee);
-                }
-                break;
-            case OpCode.Jump:
-                if(ReadTarget(operands) is { } target)
-                {
-                    Jump(target);
-                }
-                break;
-            case OpCode.SysCall or OpCode.SysJump:
-                if(operands.Length > 0 && operands[0].PrimitiveType == PrimitiveType.Symbolic && Memory.Read<Symbol>(operands[0]) is { } system)
-                {
-                    SystemCall(system, operands[1..]);
-                }
-                if(opcode == OpCode.SysJump)
-                {
-                    Return();
-                }
+            case OpCode.Call or OpCode.Jump:
+                Invoke(opcode == OpCode.Jump, operands);
                 break;
             case OpCode.Add or OpCode.Sub or OpCode.Mul or OpCode.Div or OpCode.Mod:
                 Binary(opcode, operands);
@@ -64,11 +45,44 @@ public abstract class Executor(LogicalMemory memory)
 
     protected abstract void Jump(Anchor target);
 
-    protected abstract void SystemCall(Symbol target, Span<LogicalAddress> arguments);
-
-    private Anchor? ReadTarget(Span<LogicalAddress> operands)
+    protected virtual void SystemCall(Symbol target, ReadOnlySpan<LogicalAddress> arguments)
     {
-        return operands.Length > 0 && operands[0].PrimitiveType == PrimitiveType.Symbolic && Memory.Read<Symbol>(operands[0])?.Value is Anchor target ? target : null;
+        if(target.Value is SystemFunction function)
+        {
+            function(arguments, this);
+        }
+    }
+
+    private void Invoke(bool jump, ReadOnlySpan<LogicalAddress> operands)
+    {
+        if(operands.Length == 0 || operands[0].PrimitiveType != PrimitiveType.Symbolic || Memory.Read<Symbol>(operands[0]) is not { } target)
+        {
+            return;
+        }
+        switch(target.Value)
+        {
+            case Anchor anchor:
+                if(jump)
+                {
+                    Jump(anchor);
+                }
+                else
+                {
+                    Call(anchor);
+                }
+                return;
+            case OpCode intrinsic:
+                Execute(intrinsic, operands[1..]);
+                break;
+            default:
+                SystemCall(target, operands[1..]);
+                break;
+        }
+        if(jump)
+        {
+            // Simulate tail call
+            Return();
+        }
     }
 
     private Anchor? ReadAnchor(LogicalAddress address)
@@ -76,7 +90,7 @@ public abstract class Executor(LogicalMemory memory)
         return Memory.Read<Symbol>(address with { Type = PrimitiveType.Symbolic })?.Value is Anchor anchor && anchor.Memory == Memory ? anchor : null;
     }
 
-    protected virtual void GetDim(Span<LogicalAddress> operands)
+    protected virtual void GetDim(ReadOnlySpan<LogicalAddress> operands)
     {
         if(operands.Length < 2)
         {
@@ -90,7 +104,7 @@ public abstract class Executor(LogicalMemory memory)
         WriteNumber(destination, anchor.Extent[target.PrimitiveType]);
     }
 
-    protected virtual void ReDim(OpCode opcode, Span<LogicalAddress> operands)
+    protected virtual void ReDim(OpCode opcode, ReadOnlySpan<LogicalAddress> operands)
     {
         if(operands.Length < 2)
         {
@@ -119,7 +133,7 @@ public abstract class Executor(LogicalMemory memory)
         }
     }
 
-    protected virtual void Binary(OpCode opcode, Span<LogicalAddress> operands)
+    protected virtual void Binary(OpCode opcode, ReadOnlySpan<LogicalAddress> operands)
     {
         if(operands.Length <= 2)
         {
@@ -149,7 +163,7 @@ public abstract class Executor(LogicalMemory memory)
         WriteNumber(destination, value);
     }
 
-    protected virtual void Unary(OpCode opcode, Span<LogicalAddress> operands)
+    protected virtual void Unary(OpCode opcode, ReadOnlySpan<LogicalAddress> operands)
     {
         if(operands.Length < 2)
         {
@@ -174,7 +188,7 @@ public abstract class Executor(LogicalMemory memory)
         }
     }
 
-    protected virtual void Relational(OpCode opcode, Span<LogicalAddress> operands)
+    protected virtual void Relational(OpCode opcode, ReadOnlySpan<LogicalAddress> operands)
     {
         if(operands.Length <= 2)
         {
@@ -254,7 +268,7 @@ public abstract class Executor(LogicalMemory memory)
         }
     }
 
-    protected virtual void Copy(Span<LogicalAddress> operands)
+    protected virtual void Copy(ReadOnlySpan<LogicalAddress> operands)
     {
         if(operands.Length < 2)
         {

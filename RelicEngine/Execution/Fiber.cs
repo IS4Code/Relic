@@ -88,19 +88,6 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         Enter(target);
     }
 
-    protected override void SystemCall(Symbol target, Span<LogicalAddress> arguments)
-    {
-        if(
-            target.Value is Action<Anchor> action &&
-            arguments.Length > 0 &&
-            arguments[0].PrimitiveType == PrimitiveType.Symbolic &&
-            Memory.Read<Symbol>(arguments[0])?.Value is Anchor anchor
-        )
-        {
-            action(anchor);
-        }
-    }
-
     private void Enter(Anchor target)
     {
         code = target;
