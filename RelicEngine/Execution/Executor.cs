@@ -12,11 +12,8 @@ public abstract class Executor(LogicalMemory memory)
     {
         switch(opcode)
         {
-            case OpCode.Ret:
-                Return();
-                break;
-            case OpCode.Call or OpCode.Jump:
-                Invoke(opcode == OpCode.Jump, operands);
+            case OpCode.Call:
+                Invoke(operands);
                 break;
             case OpCode.Add or OpCode.Sub or OpCode.Mul or OpCode.Div or OpCode.Mod:
                 Binary(opcode, operands);
@@ -39,11 +36,7 @@ public abstract class Executor(LogicalMemory memory)
         }
     }
 
-    protected abstract void Return();
-
     protected abstract void Call(Anchor target);
-
-    protected abstract void Jump(Anchor target);
 
     protected virtual void SystemCall(Symbol target, ReadOnlySpan<LogicalAddress> arguments)
     {
@@ -53,7 +46,7 @@ public abstract class Executor(LogicalMemory memory)
         }
     }
 
-    private void Invoke(bool jump, ReadOnlySpan<LogicalAddress> operands)
+    private void Invoke(ReadOnlySpan<LogicalAddress> operands)
     {
         if(operands.Length == 0 || operands[0].PrimitiveType != PrimitiveType.Symbolic || Memory.Read<Symbol>(operands[0]) is not { } target)
         {
@@ -62,26 +55,14 @@ public abstract class Executor(LogicalMemory memory)
         switch(target.Value)
         {
             case Anchor anchor:
-                if(jump)
-                {
-                    Jump(anchor);
-                }
-                else
-                {
-                    Call(anchor);
-                }
-                return;
+                Call(anchor);
+                break;
             case OpCode intrinsic:
                 Execute(intrinsic, operands[1..]);
                 break;
             default:
                 SystemCall(target, operands[1..]);
                 break;
-        }
-        if(jump)
-        {
-            // Simulate tail call
-            Return();
         }
     }
 

@@ -53,17 +53,17 @@ partial class RelicAssembler
         { $@"{op}=\^{ws}", OpCode.Inv, true },
         { $@"{op}={op}", OpCode.Copy },
         { $@"({op}(,{op})*=)?(?<target>{op})\(({op}(,{op})*|{ws})\){ws}", OpCode.Call },
-        { $@"{ws}:({op}(,{op})*=)?(?<target>{op})\(({op}(,{op})*|{ws})\){ws}", OpCode.Jump },
-        { $@"{ws}:{ws}", OpCode.Ret },
         { $@"{ws}\#{op}={op}", OpCode.ReDim },
         { $@"{ws}\#{op}\+={op}", OpCode.ReDimAdd },
         { $@"{ws}\#{op}-={op}", OpCode.ReDimSub },
-        { $@"{op}={ws}\#{op}", OpCode.GetDim }
+        { $@"{op}={ws}\#{op}", OpCode.GetDim },
+        { ws, OpCode.Nop }
     };
 
     static readonly OperandType booleanType = new(PrimitiveType.Modular, 2);
 
     static readonly Regex condRegex = new($@"^{op}\?{ws}", regexOptions);
+    static readonly Regex tailRegex = new($@"^{ws}:", regexOptions);
     static readonly Regex instructionRegex = instructions.Regex;
 
     private void Instruction(ReadOnlyMemory<char> instruction)
@@ -76,6 +76,11 @@ partial class RelicAssembler
             condition = (instruction.Slice(cond.Groups["op"].ValueSpan), instruction.Slice(cond.Groups["type"].ValueSpan));
             instruction = instruction.Slice(cond.Length);
             flags |= InstructionFlags.Conditional;
+        }
+        if(tailRegex.Match(instruction) is { Success: true } tail)
+        {
+            instruction = instruction.Slice(tail.Length);
+            flags |= InstructionFlags.Tail;
         }
 
         if(instructionRegex.Match(instruction) is not { Success: true } instr)

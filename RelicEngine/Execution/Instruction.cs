@@ -23,6 +23,11 @@ public sealed record Instruction(
         get => (Flags & InstructionFlags.Reflexive) != 0;
         init => Flags = value ? (Flags | InstructionFlags.Reflexive) : (Flags & ~InstructionFlags.Reflexive);
     }
+
+    public bool Tail {
+        get => (Flags & InstructionFlags.Tail) != 0;
+        init => Flags = value ? (Flags | InstructionFlags.Tail) : (Flags & ~InstructionFlags.Tail);
+    }
 }
 
 [Flags]
@@ -30,7 +35,8 @@ public enum InstructionFlags
 {
     None,
     Conditional = 1,
-    Reflexive = 2
+    Reflexive = 2,
+    Tail = 4
 }
 
 public readonly struct OperandDefinitions : IReadOnlyList<OperandDefinition>, IEquatable<OperandDefinitions>

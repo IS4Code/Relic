@@ -70,6 +70,11 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
                 }
             }
 
+            if(instruction.Tail)
+            {
+                // Before executing to keep the stack bounded
+                Return();
+            }
             Execute(instruction.OpCode, CollectionsMarshal.AsSpan(operandsBuffer));
         }
     }
@@ -83,18 +88,13 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         Enter(target);
     }
 
-    protected override void Jump(Anchor target)
-    {
-        Enter(target);
-    }
-
     private void Enter(Anchor target)
     {
         code = target;
         codeIndex = default;
     }
 
-    protected override void Return()
+    private void Return()
     {
         if(callStack.Count == 0)
         {

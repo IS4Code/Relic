@@ -6,9 +6,8 @@ namespace RelicEngine.Execution;
 
 public enum OpCode
 {
-    Ret,
+    Nop,
     Call,
-    Jump,
 
     Add,
     Sub,
@@ -108,8 +107,8 @@ public sealed class OpCodeInfo
     public static ReadOnlySpan<OpCodeInfo> Get(OpCode opCode)
     {
         return (opCode switch {
-            OpCode.Ret => none,
-            OpCode.Call or OpCode.Jump => call,
+            OpCode.Nop => none,
+            OpCode.Call => call,
             OpCode.Add or OpCode.Sub => ring,
             OpCode.Mul => multiplication,
             OpCode.Div or OpCode.Mod => division,
