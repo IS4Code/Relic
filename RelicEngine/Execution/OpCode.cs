@@ -136,11 +136,6 @@ public sealed class OpCodeInfo
         return IfAllEqual(opCode, operandIndex, static info => info.OverrideType);
     }
 
-    public static OperandType? GetInferredType(OpCode opCode, int operandIndex)
-    {
-        return IfAllEqual(opCode, operandIndex, static info => info.ValidType);
-    }
-
     private static T? IfAllEqual<T>(OpCode opCode, int operandIndex, Func<OpCodeOperandInfo, T?> selector) where T : struct
     {
         T? result = null;
@@ -160,22 +155,77 @@ public sealed class OpCodeInfo
         return type == boolean;
     }
 
+    public static bool TryResolve(OpCode opCode, InstructionFlags flags, Span<OperandType?> types)
+    {
+        int start = 0;
+        if((flags & InstructionFlags.Conditional) != 0)
+        {
+            if(types.Length == 0 || (types[0] is { } condition && !IsValidCondition(condition)))
+            {
+                return false;
+            }
+            types[0] = boolean;
+            start = 1;
+        }
+        var operands = types[start..];
+        bool reflexive = (flags & InstructionFlags.Reflexive) != 0;
+        OperandType?[]? agreed = null;
+        foreach(var info in Get(opCode))
+        {
+            if(!info.TryMatch(operands, reflexive, out var candidates))
+            {
+                continue;
+            }
+            if(agreed is null)
+            {
+                agreed = candidates;
+                continue;
+            }
+            for(int i = 0; i < agreed.Length; i++)
+            {
+                if(!Equals(agreed[i], candidates[i]))
+                {
+                    agreed[i] = null;
+                }
+            }
+        }
+        if(agreed is null)
+        {
+            return false;
+        }
+        for(int i = 0; i < operands.Length; i++)
+        {
+            operands[i] ??= agreed[i];
+        }
+        return true;
+    }
+
     public static bool IsValid(Instruction instruction, [MaybeNullWhen(false)] out OpCodeInfo matchingInfo)
     {
-        if(instruction.Conditional && (instruction.Operands.Count == 0 || !IsValidCondition(instruction.Operands[0].Type)))
+        matchingInfo = null;
+        var operands = instruction.Operands;
+        int start = 0;
+        if(instruction.Conditional)
         {
-            matchingInfo = null;
-            return false;
+            if(operands.Count == 0 || !IsValidCondition(operands[0].Type))
+            {
+                return false;
+            }
+            start = 1;
+        }
+        var types = new OperandType?[operands.Count - start];
+        for(int i = 0; i < types.Length; i++)
+        {
+            types[i] = operands[start + i].Type;
         }
         foreach(var info in Get(instruction.OpCode))
         {
-            if(info.IsValidCore(instruction))
+            if(info.TryMatch(types, instruction.Reflexive, out _))
             {
                 matchingInfo = info;
                 return true;
             }
         }
-        matchingInfo = null;
         return false;
     }
 
@@ -184,17 +234,17 @@ public sealed class OpCodeInfo
         return instruction.Reflexive && operand > 0 ? operand + 1 : operand;
     }
 
-    private bool IsValidCore(Instruction instruction)
+    private bool TryMatch(ReadOnlySpan<OperandType?> types, bool reflexive, out OperandType?[] candidates)
     {
-        var operands = instruction.Operands;
-        int start = instruction.Conditional ? 1 : 0;
-        int count = operands.Count - start;
-        if(instruction.Reflexive)
+        candidates = new OperandType?[types.Length];
+        int count = types.Length;
+        if(reflexive)
         {
             if(count == 0)
             {
                 return false;
             }
+            // The first operand is used twice
             count++;
         }
         if(Variadic ? count < OperandCount : count != OperandCount)
@@ -205,9 +255,7 @@ public sealed class OpCodeInfo
         var modulus = BigInteger.Zero;
         for(int slot = 0; slot < count; slot++)
         {
-            // Duplicate the first operand if reflexive
-            var type = operands[start + (instruction.Reflexive && slot > 0 ? slot - 1 : slot)].Type;
-            if(this[slot].ValidType is not { } valid)
+            if(types[reflexive && slot > 0 ? slot - 1 : slot] is not { } type || this[slot].ValidType is not { } valid)
             {
                 continue;
             }
@@ -223,6 +271,26 @@ public sealed class OpCodeInfo
                 }
                 modulus = type.Size;
             }
+        }
+        var conflicting = new bool[types.Length];
+        for(int slot = 0; slot < count; slot++)
+        {
+            int operand = reflexive && slot > 0 ? slot - 1 : slot;
+            if(types[operand] is not null || conflicting[operand])
+            {
+                continue;
+            }
+            OperandType? candidate = this[slot].ValidType is { } valid && !(valid.PrimitiveType == PrimitiveType.Modular && valid.Size.IsZero)
+                ? valid
+                : this[slot].ValidType is not null && !modulus.IsZero ? new OperandType(PrimitiveType.Modular, modulus) : null;
+            if(candidates[operand] is { } previous && !previous.Equals(candidate))
+            {
+                // A reflexive operand needs the same type in both slots
+                candidates[operand] = null;
+                conflicting[operand] = true;
+                continue;
+            }
+            candidates[operand] = candidate;
         }
         return true;
     }

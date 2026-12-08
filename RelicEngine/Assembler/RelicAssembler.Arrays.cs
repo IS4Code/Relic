@@ -32,8 +32,11 @@ partial class RelicAssembler
         if(identifierRegex.IsMatch(operandText.Span) && FindBinding(bindingsNameTable.Add(operandText)) is null)
         {
             // Reserve the element slot
-            OperandType? slotType = typeText.IsEmpty ? null : ParseTypeName(typeText);
-            UseBinding(operandText, ref slotType);
+            if(typeText.IsEmpty)
+            {
+                throw new ArgumentException($"The type of '{operandText}' must be specified before it is defined.", nameof(typeText));
+            }
+            UseBinding(operandText, ParseTypeName(typeText));
             return;
         }
 

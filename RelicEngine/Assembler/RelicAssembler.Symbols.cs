@@ -130,26 +130,34 @@ partial class RelicAssembler
 
     private OpCode? FindIntrinsic(ReadOnlyMemory<char> operandText, ReadOnlyMemory<char> typeText)
     {
+        if(!(typeText.IsEmpty || typeText.Span is "s"))
+        {
+            return null;
+        }
+        return FindImmediateSymbol(operandText)?.Value as OpCode?;
+    }
+
+    private Symbol? FindImmediateSymbol(ReadOnlyMemory<char> name)
+    {
         if(
-            !identifierRegex.IsMatch(operandText.Span) ||
-            !(typeText.IsEmpty || typeText.Span is "s") ||
-            FindBinding(bindingsNameTable.Add(operandText)) is not { Operand: { Type.PrimitiveType: PrimitiveType.Symbolic } operand } binding ||
+            !identifierRegex.IsMatch(name.Span) ||
+            FindBinding(bindingsNameTable.Add(name)) is not { Operand: { Type.PrimitiveType: PrimitiveType.Symbolic } operand } binding ||
             !operand.Source.TryGetImmediate(out _)
         )
         {
             return null;
         }
         var cursor = default(Typed<BigInteger>);
-        return ReadValue<Symbol>(EvaluateOperand(operand, binding.Data, ref cursor))?.Value as OpCode?;
+        return ReadValue<Symbol>(EvaluateOperand(operand, binding.Data, ref cursor));
     }
 
-    private OperandSource UseBinding(ReadOnlyMemory<char> name, ref OperandType? type, OperandType? inferredType = null)
+    private OperandSource UseBinding(ReadOnlyMemory<char> name, OperandType type)
     {
         var key = bindingsNameTable.Add(name);
         var anchor = activeAnchor!;
         if(FindBinding(key) is { } definition)
         {
-            type ??= definition.Operand.Type;
+            CheckBindingType(name, definition, type);
             if(type is { PrimitiveType: PrimitiveType.Modular, Size: { IsZero: false } modulus })
             {
                 // Pre-existing binding needs registering
@@ -169,10 +177,7 @@ partial class RelicAssembler
             }
             return definition.Operand.Source;
         }
-        if((type ??= inferredType) is not { } slotType)
-        {
-            throw new ArgumentException($"The type of '{key}' must be specified before it is defined.", nameof(type));
-        }
+        var slotType = type;
         if(slotType is { PrimitiveType: PrimitiveType.Modular, Size: { IsZero: false } slotModulus })
         {
             // Inferred type was not parsed
@@ -191,9 +196,9 @@ partial class RelicAssembler
     private static void ResolveBinding(string key, LogicalAddress address, BindingDefinition definition)
     {
         var source = definition.Data;
-        if(source.Length != Typed<BigInteger>.One(address.PrimitiveType, BigInteger.One))
+        if(definition.Operand.Type != address.Type || source.Length != Typed<BigInteger>.One(address.PrimitiveType, BigInteger.One))
         {
-            throw new ArgumentException($"'{key}' must be defined as exactly one {address.PrimitiveType} literal when used prior to definition.", nameof(definition));
+            throw new ArgumentException($"'{key}' must be defined as exactly one {FormatType(address.Type)} value when used prior to definition.", nameof(definition));
         }
         Block.Copy(source[address.PrimitiveType], 0, address.Anchor![address.PrimitiveType], address.Index, 1);
     }

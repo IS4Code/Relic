@@ -8,6 +8,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using RelicEngine.Execution;
+using RelicEngine.Memory;
 
 namespace RelicEngine.Assembler;
 
@@ -60,8 +61,6 @@ partial class RelicAssembler
         { $@"{op}={ws}\#{op}", OpCode.GetDim },
         { ws, OpCode.Nop }
     };
-
-    static readonly OperandType booleanType = new(PrimitiveType.Modular, 2);
 
     static readonly Regex condRegex = new($@"^{op}\?{ws}", regexOptions);
     static readonly Regex tailRegex = new($@"^{ws}:", regexOptions);
@@ -134,47 +133,138 @@ partial class RelicAssembler
             operandTexts.RemoveAt(0);
         }
 
-        var anchor = activeAnchor!;
-        var instructionSlot = anchorIndex.Symbolic++;
-
-        var operands = new List<OperandDefinition>();
         if(condition is { } conditionOperand)
         {
-            operands.Add(ParseOperandDefinition(conditionOperand.operand, conditionOperand.type, null, booleanType));
+            operandTexts.Insert(0, conditionOperand);
         }
+        int start = condition is null ? 0 : 1;
         bool duplicated = (flags & InstructionFlags.Reflexive) != 0;
+
+        // Resolve types first
+        var types = new OperandType?[operandTexts.Count];
+        var overrides = new PrimitiveType?[operandTexts.Count];
         for(int i = 0; i < operandTexts.Count; i++)
         {
             var (operandText, typeText) = operandTexts[i];
-            int operandIndex = duplicated && i > 0 ? i + 1 : i;
-            operands.Add(ParseOperandDefinition(operandText, typeText, OpCodeInfo.GetOverrideType(code, operandIndex), OpCodeInfo.GetInferredType(code, operandIndex)));
+            if(i >= start)
+            {
+                int operandIndex = duplicated && i > start ? i - start + 1 : i - start;
+                overrides[i] = OpCodeInfo.GetOverrideType(code, operandIndex);
+            }
+            types[i] = GetKnownType(operandText, typeText.IsEmpty ? null : ParseTypeName(typeText), overrides[i]);
         }
-
-        var definition = new Instruction(
-            code,
-            new(CollectionsMarshal.AsSpan(operands)),
-            flags
-        );
-        if(!OpCodeInfo.IsValid(definition, out _))
+        if(!OpCodeInfo.TryResolve(code, flags, types))
         {
             throw new ArgumentException($"'{instruction}' has operand types that are not valid for {code}.", nameof(instruction));
         }
-        anchor.SymbolicBlock.Write(instructionSlot, new(definition));
+
+        var anchor = activeAnchor!;
+        var instructionSlot = anchorIndex.Symbolic++;
+
+        var operands = new List<OperandDefinition>(operandTexts.Count);
+        for(int i = 0; i < operandTexts.Count; i++)
+        {
+            var operandText = operandTexts[i].operand;
+            if(types[i] is not { } type)
+            {
+                throw new ArgumentException($"The type of '{operandText}' cannot be inferred and must be specified.", nameof(instruction));
+            }
+            // Detaches type of value from operand type
+            var valueType = overrides[i] is { } overridden ? new OperandType(overridden) : type;
+            operands.Add(new(type, ParseOperandSource(operandText, valueType)));
+        }
+
+        anchor.SymbolicBlock.Write(instructionSlot, new(new Instruction(
+            code,
+            new(CollectionsMarshal.AsSpan(operands)),
+            flags
+        )));
     }
 
-    private OperandDefinition ParseOperandDefinition(ReadOnlyMemory<char> operandText, ReadOnlyMemory<char> typeText, OperandType? sourceType = null, OperandType? inferredType = null)
+    private OperandDefinition ParseOperandDefinition(ReadOnlyMemory<char> operandText, ReadOnlyMemory<char> typeText)
     {
-        OperandType? type = typeText.IsEmpty ? null : ParseTypeName(typeText);
-        if(sourceType is not null)
+        var type = GetKnownType(operandText, typeText.IsEmpty ? null : ParseTypeName(typeText), null) ?? throw new ArgumentException($"The type of '{operandText}' cannot be determined.", nameof(typeText));
+        return new(type, ParseOperandSource(operandText, type));
+    }
+
+    private OperandType? GetKnownType(ReadOnlyMemory<char> operand, OperandType? suffix, PrimitiveType? overrideType)
+    {
+        operand = operand.Trim();
+        if(indexingOperand.Match(operand) is { Success: true } match)
         {
-            if(type is not { } declaredType)
-            {
-                throw new ArgumentException($"The type of '{operandText}' must be specified.", nameof(typeText));
-            }
-            return new(declaredType, ParseOperandSource(operandText, ref sourceType));
+            return suffix ?? (overrideType is null ? InferIndexedType(operand.Slice(match.Groups["anchor"].ValueSpan)) : null);
         }
-        var source = ParseOperandSource(operandText, ref type, inferredType);
-        return new(type ?? throw new ArgumentException($"The type of '{operandText}' cannot be determined.", nameof(typeText)), source);
+        var valueType = overrideType is { } overridden ? new OperandType(overridden) : suffix;
+        if(identifierRegex.IsMatch(operand.Span))
+        {
+            if(FindBinding(bindingsNameTable.Add(operand)) is not { } binding)
+            {
+                // Unbound
+                return suffix;
+            }
+            CheckBindingType(operand, binding, valueType);
+            return overrideType is null ? binding.Operand.Type : suffix;
+        }
+        if(overrideType is { } literalType)
+        {
+            if(DetectType(operand.Span) != literalType)
+            {
+                throw new ArgumentException($"'{operand}' is not a valid {literalType} literal.", nameof(operand));
+            }
+            return suffix;
+        }
+        return suffix ?? DetectLiteralType(operand.Span);
+    }
+
+    private static OperandType DetectLiteralType(ReadOnlySpan<char> span)
+    {
+        var type = DetectType(span);
+        if(type != PrimitiveType.Modular)
+        {
+            return type;
+        }
+        // Modulus from literal
+        OperandType? modular = null;
+        if(!TryParseModular(span, out _, ref modular) || modular is not { } result)
+        {
+            throw new ArgumentException($"'{span}' is not a valid {type} literal.", nameof(span));
+        }
+        return result;
+    }
+
+    private OperandType? InferIndexedType(ReadOnlyMemory<char> anchorText)
+    {
+        if(FindImmediateSymbol(anchorText.Trim())?.Value is not Anchor anchor)
+        {
+            return null;
+        }
+        PrimitiveType? found = null;
+        foreach(var (type, length) in anchor.Length)
+        {
+            if(length.IsZero)
+            {
+                continue;
+            }
+            if(found is not null)
+            {
+                return null;
+            }
+            found = type;
+        }
+        return found is PrimitiveType.Modular ? null : found;
+    }
+
+    private static void CheckBindingType(ReadOnlyMemory<char> name, BindingDefinition binding, OperandType? type)
+    {
+        if(type is { } expected && binding.Operand.Type != expected)
+        {
+            throw new ArgumentException($"'{name}' is bound to {FormatType(binding.Operand.Type)}, not {FormatType(expected)}.", nameof(name));
+        }
+    }
+
+    private static string FormatType(OperandType type)
+    {
+        return type.PrimitiveType == PrimitiveType.Modular ? $"m{type.Size}" : type.PrimitiveType.ToString();
     }
 
     private OperandType ParseTypeName(ReadOnlyMemory<char> typeText)
@@ -207,17 +297,12 @@ partial class RelicAssembler
     // lang=regex
     const string expr = @"([^][+*]|(?(open)[+*]|(?!))|(?<open>\[)|(?<-open>\]))+(?(open)(?!))";
     static readonly Regex indexingOperand = new($@"^(?<anchor>{expr}){ws}\[{ws}((?<offset>{expr})({ws}\+{ws}(?<row>{expr})({ws}\*{ws}(?<stride>{expr}))?)?)?{ws}\]$", regexOptions);
-    private OperandSource ParseOperandSource(ReadOnlyMemory<char> operand, OperandType? type)
-    {
-        return ParseOperandSource(operand, ref type);
-    }
-
-    private OperandSource ParseOperandSource(ReadOnlyMemory<char> operand, ref OperandType? type, OperandType? inferredType = null)
+    private OperandSource ParseOperandSource(ReadOnlyMemory<char> operand, OperandType type)
     {
         operand = operand.Trim();
         if(indexingOperand.Match(operand) is not { Success: true } match)
         {
-            return Constant(operand, ref type, inferredType);
+            return Constant(operand, type);
         }
         var anchor = ParseIndexPart(operand.Slice(match.Groups["anchor"].ValueSpan), PrimitiveType.Symbolic);
         var offset = match.Groups["offset"] is { Success: true } offsetGroup ? ParseIndexPart(operand.Slice(offsetGroup.ValueSpan), PrimitiveType.Integer) : null;
@@ -237,23 +322,24 @@ partial class RelicAssembler
     }
 
     static readonly Regex identifierRegex = new(@"^[^\W\d]\w*$", regexOptions);
-    private OperandSource Constant(ReadOnlyMemory<char> literal, ref OperandType? type, OperandType? inferredType = null)
+    private OperandSource Constant(ReadOnlyMemory<char> literal, OperandType type)
     {
         var span = literal.Span;
         if(identifierRegex.IsMatch(span))
         {
-            return UseBinding(literal, ref type, inferredType);
+            return UseBinding(literal, type);
         }
         var anchor = activeAnchor!;
-        PrimitiveType primitiveType = type ??= DetectType(span);
+        PrimitiveType primitiveType = type;
+        OperandType? modular = type;
         ref var index = ref anchorIndex[primitiveType];
         switch(primitiveType)
         {
             case PrimitiveType.Integer when TryParseInteger(span, out var integer, NumberStyles.AllowLeadingSign):
                 anchor.IntegerBlock.Write(index++, integer);
                 return OperandSource.SingleImmediate;
-            case PrimitiveType.Modular when TryParseModular(span, out var integer, ref type):
-                Program.Memory.RegisterModulus(type.GetValueOrDefault().Size);
+            case PrimitiveType.Modular when TryParseModular(span, out var integer, ref modular):
+                Program.Memory.RegisterModulus(modular.GetValueOrDefault().Size);
                 anchor.ModularBlock.Write(index++, integer);
                 return OperandSource.SingleImmediate;
             case PrimitiveType.Fractional when TryParseFractional(span, out var fractional):
