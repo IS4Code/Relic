@@ -141,10 +141,16 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
     private LogicalAddress ReadOperand(OperandDefinition definition)
     {
         var type = definition.Type;
-        if(definition.Source.Data is not { } data)
+        if(definition.Source.TryGetImmediate(out int count))
         {
             // Immediate - address comes from constant block
-            return new(code, type, codeIndex[type]++);
+            var index = codeIndex[type];
+            codeIndex[type] += count;
+            return new(code, type, index);
+        }
+        if(!definition.Source.TryGetIndex(out var data))
+        {
+            return LogicalAddress.Null with { Type = type };
         }
 
         // Read all operands fully first
@@ -166,10 +172,14 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
     private void SkipOperand(OperandDefinition definition)
     {
         PrimitiveType type = definition.Type;
-        if(definition.Source.Data is not { } data)
+        if(definition.Source.TryGetImmediate(out int count))
         {
             // Immediate - advance index
-            codeIndex[type]++;
+            codeIndex[type] += count;
+            return;
+        }
+        if(!definition.Source.TryGetIndex(out var data))
+        {
             return;
         }
 

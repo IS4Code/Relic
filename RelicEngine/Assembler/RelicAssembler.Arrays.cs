@@ -11,10 +11,7 @@ partial class RelicAssembler
     // lang=regex
     const string separator = @"(\s|/\*[^*]*\*+([^/*][^*]*\*+)*/)+";
 
-    // lang=regex
-    const string arrayItem = $@"((?<op>""([^""\\]|\\.)*"")(?<type>)|{operand})";
-
-    static readonly Regex arrayLineRegex = new($@"^{ws}{arrayItem}({separator}{arrayItem})*{ws}$", regexOptions);
+    static readonly Regex arrayLineRegex = new($@"^{ws}{operand}({separator}{operand})*{ws}$", regexOptions);
 
     private void ArrayLine(ReadOnlyMemory<char> line)
     {
@@ -26,28 +23,7 @@ partial class RelicAssembler
         var typeCaptures = match.Groups["type"].Captures;
         for(int i = 0; i < operandCaptures.Count; i++)
         {
-            var operandText = line.Slice(operandCaptures[i].ValueSpan);
-            if(operandText.Span[0] == '"')
-            {
-                InlineString(operandText);
-            }
-            else
-            {
-                InlineOperand(operandText, line.Slice(typeCaptures[i].ValueSpan));
-            }
-        }
-    }
-
-    private void InlineString(ReadOnlyMemory<char> literal)
-    {
-        if(!TryUnescape(literal.Span, '"', out var text))
-        {
-            throw new ArgumentException($"{literal} is not a valid string literal.", nameof(literal));
-        }
-        var block = activeAnchor!.SymbolicBlock;
-        foreach(var rune in text.EnumerateRunes())
-        {
-            block.Write(anchorIndex.Symbolic++, SymbolCache.Runes[rune]);
+            InlineOperand(line.Slice(operandCaptures[i].ValueSpan), line.Slice(typeCaptures[i].ValueSpan));
         }
     }
 
@@ -70,30 +46,46 @@ partial class RelicAssembler
 
         var anchor = activeAnchor!;
         var type = binding.Operand.Type.PrimitiveType;
-        var index = anchorIndex[type]++;
         var memory = address.Anchor?.Memory;
-        switch(type)
+        // All values of an immediate block
+        if(!binding.Operand.Source.TryGetImmediate(out int count))
         {
-            case PrimitiveType.Integer or PrimitiveType.Modular when memory?.Read<BigInteger>(address) is { } integer:
-                ((Block<BigInteger>)anchor[type]).Write(index, integer);
-                break;
-            case PrimitiveType.Fractional when memory?.Read<Fractional>(address) is { } fractional:
-                anchor.FractionalBlock.Write(index, fractional);
-                break;
-            case PrimitiveType.Symbolic when memory?.Read<Symbol>(address) is { } symbol:
-                anchor.SymbolicBlock.Write(index, symbol);
-                break;
-            default:
-                throw new ArgumentException($"'{operandText}' cannot be resolved.", nameof(operandText));
+            count = 1;
+        }
+        for(int i = 0; i < count; i++)
+        {
+            var element = address with { Index = address.Index + i };
+            var index = anchorIndex[type]++;
+            switch(type)
+            {
+                case PrimitiveType.Integer or PrimitiveType.Modular when memory?.Read<BigInteger>(element) is { } integer:
+                    ((Block<BigInteger>)anchor[type]).Write(index, integer);
+                    break;
+                case PrimitiveType.Fractional when memory?.Read<Fractional>(element) is { } fractional:
+                    anchor.FractionalBlock.Write(index, fractional);
+                    break;
+                case PrimitiveType.Symbolic when memory?.Read<Symbol>(element) is { } symbol:
+                    anchor.SymbolicBlock.Write(index, symbol);
+                    break;
+                default:
+                    throw new ArgumentException($"'{operandText}' cannot be resolved.", nameof(operandText));
+            }
         }
     }
 
     private static LogicalAddress EvaluateOperand(OperandDefinition definition, Anchor constants, ref Typed<BigInteger> cursor)
     {
         var type = definition.Type.PrimitiveType;
-        if(definition.Source.Data is not { } data)
+        var source = definition.Source;
+        if(source.TryGetImmediate(out int count))
         {
-            return new(constants, type, cursor[type]++);
+            var index = cursor[type];
+            cursor[type] += count;
+            return new(constants, type, index);
+        }
+        if(!source.TryGetIndex(out var data))
+        {
+            return LogicalAddress.Null;
         }
 
         // Read all operands fully first

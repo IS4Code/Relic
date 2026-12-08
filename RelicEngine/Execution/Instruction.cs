@@ -94,13 +94,34 @@ public readonly record struct OperandType(PrimitiveType PrimitiveType, BigIntege
     public static implicit operator PrimitiveType(OperandType type) => type.PrimitiveType;
 }
 
-public sealed record OperandSource(OperandIndex? Data)
+public sealed record OperandSource
 {
-    public static readonly OperandSource Immediate = new(default(OperandIndex?));
+    public static readonly OperandSource SingleImmediate = new(1);
 
-    public OperandSource(OperandSource anchor, OperandSource? offset = null, OperandSource? row = null, OperandSource? stride = null) : this(new OperandIndex(anchor, offset, row, stride))
+    readonly OperandIndex? data;
+    readonly int count;
+
+    public OperandSource(int count)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        this.count = count;
+    }
 
+    public OperandSource(OperandSource anchor, OperandSource? offset = null, OperandSource? row = null, OperandSource? stride = null)
+    {
+        data = new OperandIndex(anchor, offset, row, stride);
+    }
+
+    public bool TryGetImmediate(out int count)
+    {
+        count = this.count;
+        return data == null;
+    }
+
+    public bool TryGetIndex(out OperandIndex index)
+    {
+        index = data.GetValueOrDefault();
+        return data != null;
     }
 }
 

@@ -14,7 +14,7 @@ namespace RelicEngine.Assembler;
 partial class RelicAssembler
 {
     // lang=regex
-    const string atom = @"-?[\w.]+|'([^'\\]|\\.)+'";
+    const string atom = @"-?[\w.]+|'([^'\\]|\\.)+'|""([^""\\]|\\.)*""";
 
     // Unspecified type must be captured as empty
     // lang=regex
@@ -219,11 +219,21 @@ partial class RelicAssembler
         {
             return Constant(operand, ref type, inferredType);
         }
-        var anchor = ParseOperandSource(operand.Slice(match.Groups["anchor"].ValueSpan), PrimitiveType.Symbolic);
-        var offset = match.Groups["offset"] is { Success: true } offsetGroup ? ParseOperandSource(operand.Slice(offsetGroup.ValueSpan), PrimitiveType.Integer) : null;
-        var row = match.Groups["row"] is { Success: true } rowGroup ? ParseOperandSource(operand.Slice(rowGroup.ValueSpan), PrimitiveType.Integer) : null;
-        var stride = match.Groups["stride"] is { Success: true } strideGroup ? ParseOperandSource(operand.Slice(strideGroup.ValueSpan), PrimitiveType.Integer) : null;
+        var anchor = ParseIndexPart(operand.Slice(match.Groups["anchor"].ValueSpan), PrimitiveType.Symbolic);
+        var offset = match.Groups["offset"] is { Success: true } offsetGroup ? ParseIndexPart(operand.Slice(offsetGroup.ValueSpan), PrimitiveType.Integer) : null;
+        var row = match.Groups["row"] is { Success: true } rowGroup ? ParseIndexPart(operand.Slice(rowGroup.ValueSpan), PrimitiveType.Integer) : null;
+        var stride = match.Groups["stride"] is { Success: true } strideGroup ? ParseIndexPart(operand.Slice(strideGroup.ValueSpan), PrimitiveType.Integer) : null;
         return new(anchor, offset, row, stride);
+    }
+
+    private OperandSource ParseIndexPart(ReadOnlyMemory<char> operand, OperandType type)
+    {
+        var source = ParseOperandSource(operand, type);
+        if(source.TryGetImmediate(out int count) && count != 1)
+        {
+            throw new ArgumentException($"'{operand}' must be a single value in an index.", nameof(operand));
+        }
+        return source;
     }
 
     static readonly Regex identifierRegex = new(@"^[^\W\d]\w*$", regexOptions);
@@ -241,24 +251,33 @@ partial class RelicAssembler
         {
             case PrimitiveType.Integer when TryParseInteger(span, out var integer, NumberStyles.AllowLeadingSign):
                 anchor.IntegerBlock.Write(index++, integer);
-                return OperandSource.Immediate;
+                return OperandSource.SingleImmediate;
             case PrimitiveType.Modular when TryParseModular(span, out var integer, ref type):
                 Program.Memory.RegisterModulus(type.GetValueOrDefault().Size);
                 anchor.ModularBlock.Write(index++, integer);
-                return OperandSource.Immediate;
+                return OperandSource.SingleImmediate;
             case PrimitiveType.Fractional when TryParseFractional(span, out var fractional):
                 anchor.FractionalBlock.Write(index++, fractional);
-                return OperandSource.Immediate;
+                return OperandSource.SingleImmediate;
             case PrimitiveType.Symbolic when TryParseCharacter(span, out var rune):
                 anchor.SymbolicBlock.Write(index++, SymbolCache.Runes[rune]);
-                return OperandSource.Immediate;
+                return OperandSource.SingleImmediate;
+            case PrimitiveType.Symbolic when TryUnescape(span, '"', out var text):
+                int count = 0;
+                foreach(var character in text.EnumerateRunes())
+                {
+                    // Constant rune symbol
+                    anchor.SymbolicBlock.Write(index++, SymbolCache.Runes[character]);
+                    count++;
+                }
+                return new(count);
         }
         throw new ArgumentException($"'{literal}' is not a valid {primitiveType} literal.", nameof(literal));
     }
 
     private static PrimitiveType DetectType(ReadOnlySpan<char> span)
     {
-        if(!span.IsEmpty && span[0] == '\'')
+        if(!span.IsEmpty && span[0] is '\'' or '"')
         {
             return PrimitiveType.Symbolic;
         }

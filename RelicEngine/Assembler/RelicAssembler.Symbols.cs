@@ -100,7 +100,7 @@ partial class RelicAssembler
         var anchor = new Anchor(definitionMemory);
         definitionMemory.Resize(new(anchor, PrimitiveType.Symbolic, 1));
         anchor.SymbolicBlock.Write(0, value);
-        return new(new(PrimitiveType.Symbolic, OperandSource.Immediate), anchor);
+        return new(new(PrimitiveType.Symbolic, OperandSource.SingleImmediate), anchor);
     }
 
     private BindingDefinition ModularToBinding(BigInteger value, BigInteger modulus)
@@ -108,7 +108,7 @@ partial class RelicAssembler
         var anchor = new Anchor(definitionMemory);
         definitionMemory.Resize(new(anchor, PrimitiveType.Modular, 1));
         anchor.ModularBlock.Write(0, value);
-        return new(new(new(PrimitiveType.Modular, modulus), OperandSource.Immediate), anchor);
+        return new(new(new(PrimitiveType.Modular, modulus), OperandSource.SingleImmediate), anchor);
     }
 
     private BindingDefinition? FindBinding(string key)
@@ -133,7 +133,8 @@ partial class RelicAssembler
         if(
             !identifierRegex.IsMatch(operandText.Span) ||
             !(typeText.IsEmpty || typeText.Span is "s") ||
-            FindBinding(bindingsNameTable.Add(operandText)) is not { Operand: { Type.PrimitiveType: PrimitiveType.Symbolic, Source.Data: null } operand } binding
+            FindBinding(bindingsNameTable.Add(operandText)) is not { Operand: { Type.PrimitiveType: PrimitiveType.Symbolic } operand } binding ||
+            !operand.Source.TryGetImmediate(out _)
         )
         {
             return null;
@@ -184,7 +185,7 @@ partial class RelicAssembler
             unresolved[key] = list = new();
         }
         list.Add(new(anchor, slotType, anchorIndex[slotType]++));
-        return OperandSource.Immediate;
+        return OperandSource.SingleImmediate;
     }
 
     private static void ResolveBinding(string key, LogicalAddress address, BindingDefinition definition)
