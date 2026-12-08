@@ -213,7 +213,8 @@ partial class RelicAssembler
         {
             throw new ArgumentException($"'{key}' must be defined as exactly one {FormatType(address.Type)} value when used prior to definition.", nameof(definition));
         }
-        Block.Copy(source[address.PrimitiveType], 0, address.Anchor![address.PrimitiveType], address.Index, 1);
+        var target = address.Anchor![address.PrimitiveType];
+        Block.Copy(source[address.PrimitiveType], 0, target, target.GetPhysicalIndex(address.Index), 1);
     }
 
     sealed class Scope

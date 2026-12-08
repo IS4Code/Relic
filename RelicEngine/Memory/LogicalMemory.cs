@@ -98,7 +98,7 @@ public class LogicalMemory
             {
                 return false;
             }
-            Block.Copy(from, 0, to, negative ? 0 : oldLength, length);
+            Block.Copy(from, from.GetPhysicalIndex(0), to, to.GetPhysicalIndex(negative ? 0 : oldLength), length);
         }
         return true;
     }
@@ -158,7 +158,7 @@ public class LogicalMemory
             return null;
         }
         // TODO Typecheck
-        return new((Block<TValue>)block, index);
+        return new((Block<TValue>)block, block.GetPhysicalIndex(index));
     }
 
     private Block? ResolveBlock(LogicalAddress logicalAddress, out BigInteger blockIndex)

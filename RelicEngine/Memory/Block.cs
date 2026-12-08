@@ -30,6 +30,16 @@ public abstract class Block(Anchor anchor)
         return Resize(Extent + relative);
     }
 
+    internal BigInteger GetPhysicalIndex(BigInteger index)
+    {
+        if(Extent.Sign >= 0)
+        {
+            return index;
+        }
+        // Negative extent moves the first index to the lowest element
+        return Extent + index;
+    }
+
     public static void Copy(Block source, BigInteger sourceIndex, Block destination, BigInteger destinationIndex, BigInteger count)
     {
         source.CopyTo(sourceIndex, destination, destinationIndex, count);
@@ -44,9 +54,9 @@ public sealed class Block<TElement>(Anchor anchor) : Block(anchor) where TElemen
 {
     readonly PhysicalMemory<TElement> memory = new();
 
-    public ref TElement this[BigInteger index] => ref memory[AdjustIndex(index)];
-    public TElement Read(BigInteger index) => memory.Read(AdjustIndex(index));
-    public void Write(BigInteger index, TElement value) => memory.Write(AdjustIndex(index), value);
+    public ref TElement this[BigInteger index] => ref memory[index];
+    public TElement Read(BigInteger index) => memory.Read(index);
+    public void Write(BigInteger index, TElement value) => memory.Write(index, value);
 
     protected override void CopyTo(BigInteger sourceIndex, Block destination, BigInteger destinationIndex, BigInteger count)
     {
@@ -55,15 +65,5 @@ public sealed class Block<TElement>(Anchor anchor) : Block(anchor) where TElemen
         {
             target.Write(destinationIndex + i, Read(sourceIndex + i));
         }
-    }
-
-    private BigInteger AdjustIndex(BigInteger index)
-    {
-        if(Extent.Sign >= 0)
-        {
-            return index;
-        }
-        // Negative extent moves the first index to the lowest element
-        return Extent + index;
     }
 }
