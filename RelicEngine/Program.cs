@@ -44,11 +44,11 @@ public class Program
         Span<char> buffer = stackalloc char[2];
         for(BigInteger i = 0; i < size; i++)
         {
-            if(memory.Read<Symbol>(start with { Index = start.Index + i }) is not { Value: { } value })
+            if(memory.Read<Symbol>(start with { Index = start.Index + i }) is not { Value: Rune rune })
             {
                 break;
             }
-            if(value is Rune rune && rune.TryEncodeToUtf16(buffer, out var length))
+            if(rune.TryEncodeToUtf16(buffer, out var length))
             {
                 builder.Append(buffer.Slice(0, length));
             }
