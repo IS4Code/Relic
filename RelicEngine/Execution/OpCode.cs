@@ -14,11 +14,14 @@ public enum OpCode
     Mul,
     Div,
     Mod,
+    Min,
+    Max,
 
     Incr,
     Decr,
     Neg,
     Inv,
+    Abs,
 
     Gt,
     Gte,
@@ -28,6 +31,7 @@ public enum OpCode
     Neq,
 
     Copy,
+    Swap,
 
     ReDim,
     ReDimAdd,
@@ -54,7 +58,9 @@ public sealed class OpCodeInfo
     static readonly OpCodeInfo[] ring = Uniform(3, true, integer, modular);
     static readonly OpCodeInfo[] multiplication = Uniform(3, true, integer, modular, fractional);
     static readonly OpCodeInfo[] division = Uniform(3, true, integer);
+    static readonly OpCodeInfo[] extremum = Uniform(3, true, integer, fractional);
     static readonly OpCodeInfo[] unary = Uniform(2, false, integer, modular);
+    static readonly OpCodeInfo[] absolute = Uniform(2, false, integer);
     static readonly OpCodeInfo[] inversion = Uniform(2, false, integer, modular, fractional);
     static readonly OpCodeInfo[] ordering = Relational(integer, fractional);
     static readonly OpCodeInfo[] equality = Relational(integer, modular, fractional, symbolic);
@@ -112,11 +118,13 @@ public sealed class OpCodeInfo
             OpCode.Add or OpCode.Sub => ring,
             OpCode.Mul => multiplication,
             OpCode.Div or OpCode.Mod => division,
+            OpCode.Min or OpCode.Max => extremum,
             OpCode.Incr or OpCode.Decr or OpCode.Neg => unary,
             OpCode.Inv => inversion,
+            OpCode.Abs => absolute,
             OpCode.Gt or OpCode.Gte or OpCode.Lt or OpCode.Lte => ordering,
             OpCode.Eq or OpCode.Neq => equality,
-            OpCode.Copy => copy,
+            OpCode.Copy or OpCode.Swap => copy,
             OpCode.ReDim or OpCode.ReDimAdd or OpCode.ReDimSub => redim,
             OpCode.GetDim => getDim,
             _ => Array.Empty<OpCodeInfo>()

@@ -15,10 +15,10 @@ public abstract class Executor(LogicalMemory memory)
             case OpCode.Call:
                 Invoke(operands);
                 break;
-            case OpCode.Add or OpCode.Sub or OpCode.Mul or OpCode.Div or OpCode.Mod:
+            case OpCode.Add or OpCode.Sub or OpCode.Mul or OpCode.Div or OpCode.Mod or OpCode.Min or OpCode.Max:
                 Binary(opcode, operands);
                 break;
-            case OpCode.Incr or OpCode.Decr or OpCode.Neg or OpCode.Inv:
+            case OpCode.Incr or OpCode.Decr or OpCode.Neg or OpCode.Inv or OpCode.Abs:
                 Unary(opcode, operands);
                 break;
             case OpCode.Gt or OpCode.Gte or OpCode.Lt or OpCode.Lte or OpCode.Eq or OpCode.Neq:
@@ -26,6 +26,9 @@ public abstract class Executor(LogicalMemory memory)
                 break;
             case OpCode.Copy:
                 Copy(operands);
+                break;
+            case OpCode.Swap:
+                Swap(operands);
                 break;
             case OpCode.ReDim or OpCode.ReDimAdd or OpCode.ReDimSub:
                 ReDim(opcode, operands);
@@ -160,6 +163,7 @@ public abstract class Executor(LogicalMemory memory)
             OpCode.Incr => value + 1,
             OpCode.Decr => value - 1,
             OpCode.Neg => -value,
+            OpCode.Abs => BigInteger.Abs(value),
             OpCode.Inv => (type == PrimitiveType.Fractional ? fractionalMask : BigInteger.One) - value,
             _ => null
         };
@@ -269,6 +273,19 @@ public abstract class Executor(LogicalMemory memory)
         }
     }
 
+    protected virtual void Swap(ReadOnlySpan<LogicalAddress> operands)
+    {
+        if(operands.Length < 2)
+        {
+            return;
+        }
+        var (a, b) = (operands[0], operands[1]);
+        if(a.PrimitiveType == b.PrimitiveType)
+        {
+            Memory.Swap(a, b);
+        }
+    }
+
     private BigInteger? Apply(OpCode opcode, PrimitiveType type, BigInteger a, BigInteger b)
     {
         if(opcode is OpCode.Div or OpCode.Mod && b.IsZero)
@@ -282,6 +299,8 @@ public abstract class Executor(LogicalMemory memory)
             OpCode.Mul => fractional ? (a * b) >> 64 : a * b,
             OpCode.Div => fractional ? (a << 64) / b : a / b,
             OpCode.Mod => a % b,
+            OpCode.Min => BigInteger.Min(a, b),
+            OpCode.Max => BigInteger.Max(a, b),
             _ => null
         };
         return result is { } value ? Wrap(type, value) : null;

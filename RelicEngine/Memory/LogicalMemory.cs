@@ -1,4 +1,5 @@
 ﻿using System;
+using System.ComponentModel;
 using System.Numerics;
 
 namespace RelicEngine.Memory;
@@ -100,6 +101,36 @@ public class LogicalMemory
             Block.Copy(from, 0, to, negative ? 0 : oldLength, length);
         }
         return true;
+    }
+
+    public bool Swap(LogicalAddress a, LogicalAddress b)
+    {
+        EnsureSameType(a, b);
+        return a.PrimitiveType switch {
+            PrimitiveType.Integer or PrimitiveType.Modular => Swap<BigInteger>(a, b),
+            PrimitiveType.Fractional => Swap<Fractional>(a, b),
+            PrimitiveType.Symbolic => Swap<Symbol>(a, b),
+            _ => throw new InvalidEnumArgumentException(nameof(a), (int)a.PrimitiveType, typeof(PrimitiveType))
+        };
+    }
+
+    public bool Swap<TValue>(LogicalAddress a, LogicalAddress b) where TValue : struct, IEquatable<TValue>
+    {
+        EnsureSameType(a, b);
+        if(Resolve<TValue>(a) is not { } first || Resolve<TValue>(b) is not { } second)
+        {
+            return false;
+        }
+        (first.Value, second.Value) = (second.Value, first.Value);
+        return true;
+    }
+
+    private static void EnsureSameType(LogicalAddress a, LogicalAddress b)
+    {
+        if(a.PrimitiveType != b.PrimitiveType)
+        {
+            throw new ArgumentException("The addresses must be of the same primitive type.");
+        }
     }
 
     private bool ResizeMemory(LogicalAddress logicalAddress, Block block, BigInteger oldLength, BigInteger oldExtent)
