@@ -67,7 +67,7 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
                 }
             }
 
-            frame.Returning = instruction.Tail;
+            frame.Returning = instruction.Returning;
             Execute(instruction.OpCode, CollectionsMarshal.AsSpan(operandsBuffer));
             if(frame.Returning)
             {

@@ -80,7 +80,7 @@ partial class RelicAssembler
         if(tailRegex.Match(instruction) is { Success: true } tail)
         {
             instruction = instruction.Slice(tail.Length);
-            flags |= InstructionFlags.Tail;
+            flags |= InstructionFlags.Returning;
         }
 
         if(instructionRegex.Match(instruction) is not { Success: true } instr)
