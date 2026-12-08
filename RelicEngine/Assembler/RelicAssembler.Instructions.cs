@@ -15,7 +15,7 @@ namespace RelicEngine.Assembler;
 partial class RelicAssembler
 {
     // lang=regex
-    const string atom = @"-?[\w.]+|'([^'\\]|\\.)+'|""([^""\\]|\\.)*""";
+    const string atom = @"-?[\w.]+|'([^'\\]|\\.)+'|""([^""\\]|\\.)*""|\{([^{}'""/]|/(?!\*)|/\*[^*]*\*+([^/*][^*]*\*+)*/|'([^'\\]|\\.)+'|""([^""\\]|\\.)*"")*\}";
 
     // Unspecified type must be captured as empty
     // lang=regex
@@ -190,6 +190,32 @@ partial class RelicAssembler
     private OperandType? GetKnownType(ReadOnlyMemory<char> operand, OperandType? suffix, PrimitiveType? overrideType)
     {
         operand = operand.Trim();
+        if(GetBlockItems(operand) is { } items)
+        {
+            // Items agree on the value type
+            OperandType? itemsType = overrideType is { } blockOverride ? new OperandType(blockOverride) : null;
+            foreach(var (itemText, itemTypeText) in items)
+            {
+                if(GetKnownType(itemText, itemTypeText.IsEmpty ? null : ParseTypeName(itemTypeText), null) is not { } itemType)
+                {
+                    continue;
+                }
+                if(itemsType is { } known && known != itemType)
+                {
+                    throw new ArgumentException($"'{itemText}' in '{operand}' is {FormatType(itemType)}, not {FormatType(known)}.", nameof(operand));
+                }
+                itemsType = itemType;
+            }
+            if(overrideType is not null)
+            {
+                return suffix;
+            }
+            if(suffix is { } blockSuffix && itemsType is { } itemsKnown && blockSuffix != itemsKnown)
+            {
+                throw new ArgumentException($"The items of '{operand}' are {FormatType(itemsKnown)}, not {FormatType(blockSuffix)}.", nameof(operand));
+            }
+            return suffix ?? itemsType;
+        }
         if(indexingOperand.Match(operand) is { Success: true } match)
         {
             return suffix ?? (overrideType is null ? InferIndexedType(operand.Slice(match.Groups["anchor"].ValueSpan)) : null);
@@ -322,12 +348,58 @@ partial class RelicAssembler
     }
 
     static readonly Regex identifierRegex = new(@"^[^\W\d]\w*$", regexOptions);
+    private List<(ReadOnlyMemory<char> Text, ReadOnlyMemory<char> Type)>? GetBlockItems(ReadOnlyMemory<char> operand)
+    {
+        var span = operand.Span;
+        if(span.Length < 2 || span[0] != '{' || span[^1] != '}')
+        {
+            // Not a block
+            return null;
+        }
+        // Items like in an array
+        var content = operand.Slice(1, operand.Length - 2);
+        if(arrayLineRegex.Match(content) is not { Success: true } match)
+        {
+            throw new ArgumentException($"'{operand}' is not recognized as an array operand.", nameof(operand));
+        }
+        var operandCaptures = match.Groups["op"].Captures;
+        var typeCaptures = match.Groups["type"].Captures;
+        var items = new List<(ReadOnlyMemory<char>, ReadOnlyMemory<char>)>(operandCaptures.Count);
+        for(int i = 0; i < operandCaptures.Count; i++)
+        {
+            items.Add((content.Slice(operandCaptures[i].ValueSpan), content.Slice(typeCaptures[i].ValueSpan)));
+        }
+        return items;
+    }
+
+    private OperandSource ImmediateBlock(ReadOnlyMemory<char> operand, List<(ReadOnlyMemory<char> Text, ReadOnlyMemory<char> Type)> items, OperandType type)
+    {
+        int count = 0;
+        foreach(var (itemText, _) in items)
+        {
+            if(indexingOperand.IsMatch(itemText.Span))
+            {
+                throw new ArgumentException($"'{itemText}' in '{operand}' is not a constant value.", nameof(operand));
+            }
+            if(!ParseOperandSource(itemText, type).TryGetImmediate(out int itemCount))
+            {
+                throw new ArgumentException($"'{itemText}' in '{operand}' is not bound to an constant value.", nameof(operand));
+            }
+            count += itemCount;
+        }
+        return new(count);
+    }
+
     private OperandSource Constant(ReadOnlyMemory<char> literal, OperandType type)
     {
         var span = literal.Span;
         if(identifierRegex.IsMatch(span))
         {
             return UseBinding(literal, type);
+        }
+        if(GetBlockItems(literal) is { } items)
+        {
+            return ImmediateBlock(literal, items, type);
         }
         var anchor = activeAnchor!;
         PrimitiveType primitiveType = type;
