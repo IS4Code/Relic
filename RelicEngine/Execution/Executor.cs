@@ -193,14 +193,14 @@ public abstract class Executor(LogicalMemory memory)
             }
             if(previous is { } last)
             {
-                bool result = Compare(opcode, last, next);
+                if(!Compare(opcode, last, next))
+                {
+                    value = BigInteger.Zero;
+                    break;
+                }
                 if(i == 2)
                 {
-                    value = result ? BigInteger.One : BigInteger.Zero;
-                }
-                else if(!result)
-                {
-                    value &= ~BigInteger.One;
+                    value = BigInteger.One;
                 }
             }
             previous = next;
