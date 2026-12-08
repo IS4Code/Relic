@@ -39,7 +39,7 @@ public abstract class Executor(LogicalMemory memory)
         }
     }
 
-    protected abstract void Call(Anchor target);
+    protected abstract void Call(Anchor target, ReadOnlySpan<LogicalAddress> arguments);
 
     protected virtual void SystemCall(Symbol target, ReadOnlySpan<LogicalAddress> arguments)
     {
@@ -58,7 +58,7 @@ public abstract class Executor(LogicalMemory memory)
         switch(target.Value)
         {
             case Anchor anchor:
-                Call(anchor);
+                Call(anchor, operands[1..]);
                 break;
             case OpCode intrinsic:
                 Execute(intrinsic, operands[1..]);

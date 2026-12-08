@@ -9,23 +9,20 @@ namespace RelicEngine.Execution;
 public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
 {
     // TODO Limit size
-    readonly List<TypedAddress> callStack = new();
+    readonly List<Frame> callStack = new();
+    Frame frame;
 
     readonly List<LogicalAddress> operandsBuffer = new(4);
-
-    Anchor? code;
-    Typed<BigInteger> codeIndex;
-
     public void Run()
     {
-        if(code is null)
+        if(frame.Code is null)
         {
             // First execution - start at entry point
-            Enter(entryPoint);
+            Enter(entryPoint, null);
         }
-        while(code is { } current)
+        while(frame.Code is { } current)
         {
-            if(Memory.Read<Symbol>(new(current, PrimitiveType.Symbolic, codeIndex.Symbolic++)) is not { } instructionSymbol)
+            if(Memory.Read<Symbol>(new(current, PrimitiveType.Symbolic, frame.CodeIndex.Symbolic++)) is not { } instructionSymbol)
             {
                 // TODO Singularity
                 return;
@@ -70,40 +67,121 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
                 }
             }
 
-            if(instruction.Tail)
+            frame.Returning = instruction.Tail;
+            Execute(instruction.OpCode, CollectionsMarshal.AsSpan(operandsBuffer));
+            if(frame.Returning)
             {
-                // Before executing to keep the stack bounded
+                // Still the same function (an anchor call enters a new frame)
                 Return();
             }
-            Execute(instruction.OpCode, CollectionsMarshal.AsSpan(operandsBuffer));
         }
     }
 
-    protected override void Call(Anchor target)
+    protected override void Call(Anchor target, ReadOnlySpan<LogicalAddress> arguments)
     {
-        if(code is { } current)
+        // Ignore returning frames (from tail call)
+        if(frame is not ({ Code: null } or { Returning: true, Arguments: null }))
         {
-            callStack.Add(new(current, codeIndex));
+            callStack.Add(frame);
         }
-        Enter(target);
+        Enter(target, PushArguments(target, arguments));
     }
 
-    private void Enter(Anchor target)
+    private void Enter(Anchor target, Arguments? arguments)
     {
-        code = target;
-        codeIndex = default;
+        frame = new() { Code = target, Arguments = arguments };
     }
 
     private void Return()
     {
-        if(callStack.Count == 0)
+        do
         {
-            // Finished, restart at entry point
-            code = null;
+            PopArguments();
+            if(callStack.Count == 0)
+            {
+                // Finished, restart at entry point
+                frame = default;
+                return;
+            }
+            frame = callStack[^1];
+            callStack.RemoveAt(callStack.Count - 1);
+        }
+        while(frame.Returning);
+    }
+
+    private Arguments? PushArguments(Anchor target, ReadOnlySpan<LogicalAddress> values)
+    {
+        if(values.IsEmpty)
+        {
+            return null;
+        }
+        // Resolve before changing the memory
+        var sources = new PhysicalAddress?[values.Length];
+        Typed<BigInteger> counts = default;
+        for(int i = 0; i < values.Length; i++)
+        {
+            sources[i] = Memory.Resolve(values[i]);
+            counts[values[i].PrimitiveType]++;
+        }
+
+        var stack = target.Left;
+        Typed<BigInteger> pushed = default;
+        foreach(var (type, count) in counts)
+        {
+            if(count.IsZero)
+            {
+                continue;
+            }
+            // Grow at the end
+            var sign = stack[type].Extent.Sign < 0 ? -1 : 1;
+            if(Memory.ResizeBy(new(stack, type, sign * count)))
+            {
+                pushed[type] = count;
+            }
+        }
+
+        var slots = new List<Argument>(values.Length);
+        Typed<BigInteger> positions = default;
+        for(int i = 0; i < values.Length; i++)
+        {
+            var type = values[i].PrimitiveType;
+            if(pushed[type].IsZero || Memory.Resolve(new LogicalAddress(target, type, -1 - positions[type]++)) is not { } slot)
+            {
+                continue;
+            }
+            if(sources[i] is { } source)
+            {
+                source.CopyTo(slot);
+            }
+            slots.Add(new(sources[i], slot));
+        }
+        return new(stack, pushed, slots.ToArray());
+    }
+
+    private void PopArguments()
+    {
+        if(frame.Arguments is not { } current)
+        {
             return;
         }
-        (code, codeIndex) = callStack[^1];
-        callStack.RemoveAt(callStack.Count - 1);
+        frame.Arguments = null;
+        foreach(var (source, slot) in current.Values)
+        {
+            if(source is { } target)
+            {
+                slot.CopyTo(target);
+            }
+        }
+        var stack = current.Stack;
+        foreach(var (type, count) in current.PushedSize)
+        {
+            var block = stack[type];
+            var shrink = BigInteger.Min(count, block.Length);
+            if(!shrink.IsZero)
+            {
+                Memory.ResizeBy(new(stack, type, block.Extent.Sign < 0 ? shrink : -shrink));
+            }
+        }
     }
 
     private void SkipOperands(Instruction instruction, int start, OpCodeInfo? info)
@@ -144,9 +222,9 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         if(definition.Source.TryGetImmediate(out int count))
         {
             // Immediate - address comes from constant block
-            var index = codeIndex[type];
-            codeIndex[type] += count;
-            return new(code, type, index);
+            var index = frame.CodeIndex[type];
+            frame.CodeIndex[type] += count;
+            return new(frame.Code, type, index);
         }
         if(!definition.Source.TryGetIndex(out var data))
         {
@@ -175,7 +253,7 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         if(definition.Source.TryGetImmediate(out int count))
         {
             // Immediate - advance index
-            codeIndex[type] += count;
+            frame.CodeIndex[type] += count;
             return;
         }
         if(!definition.Source.TryGetIndex(out var data))
@@ -200,5 +278,16 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         {
             SkipOperand(new(PrimitiveType.Integer, strideSource));
         }
+    }
+
+    readonly record struct Argument(PhysicalAddress? Source, PhysicalAddress Slot);
+    sealed record Arguments(Anchor Stack, Typed<BigInteger> PushedSize, Argument[] Values);
+
+    record struct Frame
+    {
+        public Anchor? Code;
+        public Typed<BigInteger> CodeIndex;
+        public Arguments? Arguments;
+        public bool Returning;
     }
 }

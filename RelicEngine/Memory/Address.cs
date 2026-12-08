@@ -16,9 +16,12 @@ public readonly record struct LogicalAddress(Anchor? Anchor, OperandType Type, B
 }
 
 [StructLayout(LayoutKind.Auto)]
-public readonly record struct TypedAddress(Anchor? Anchor, Typed<BigInteger> Index)
+public readonly record struct PhysicalAddress(Block Block, BigInteger Index)
 {
-    public bool IsNull => Anchor is null;
+    public void CopyTo(PhysicalAddress destination)
+    {
+        Block.Copy(Block, Index, destination.Block, destination.Index, 1);
+    }
 }
 
 [StructLayout(LayoutKind.Auto)]
@@ -30,4 +33,6 @@ public readonly record struct PhysicalAddress<TElement>(Block<TElement> Block, B
     }
 
     public ref TElement Address() => ref Block[Index];
+
+    public static implicit operator PhysicalAddress(PhysicalAddress<TElement> address) => new(address.Block, address.Index);
 }

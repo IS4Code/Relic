@@ -153,12 +153,21 @@ public class LogicalMemory
 
     public PhysicalAddress<TValue>? Resolve<TValue>(LogicalAddress logicalAddress) where TValue : struct, IEquatable<TValue>
     {
-        if(ResolveBlock(logicalAddress, out var index) is not { } block)
+        if(Resolve(logicalAddress) is not { } address)
         {
             return null;
         }
         // TODO Typecheck
-        return new((Block<TValue>)block, block.GetPhysicalIndex(index));
+        return new((Block<TValue>)address.Block, address.Index);
+    }
+
+    public PhysicalAddress? Resolve(LogicalAddress logicalAddress)
+    {
+        if(ResolveBlock(logicalAddress, out var index) is not { } block)
+        {
+            return null;
+        }
+        return new(block, block.GetPhysicalIndex(index));
     }
 
     private Block? ResolveBlock(LogicalAddress logicalAddress, out BigInteger blockIndex)
