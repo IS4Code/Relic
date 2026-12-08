@@ -147,8 +147,7 @@ partial class RelicAssembler
         {
             return null;
         }
-        var cursor = default(Typed<BigInteger>);
-        return ReadValue<Symbol>(EvaluateOperand(operand, binding.Data, ref cursor));
+        return binding.Data.Memory.Read<Symbol>(new(binding.Data, PrimitiveType.Symbolic, 0));
     }
 
     private OperandSource UseBinding(ReadOnlyMemory<char> name, OperandType type)
