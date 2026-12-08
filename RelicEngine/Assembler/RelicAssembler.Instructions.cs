@@ -192,6 +192,10 @@ partial class RelicAssembler
         operand = operand.Trim();
         if(GetBlockItems(operand) is { } items)
         {
+            if(items.Count == 0)
+            {
+                throw new ArgumentException($"'{operand}' has no items and cannot be an operand.", nameof(operand));
+            }
             // Items agree on the value type
             OperandType? itemsType = overrideType is { } blockOverride ? new OperandType(blockOverride) : null;
             foreach(var (itemText, itemTypeText) in items)
@@ -228,8 +232,8 @@ partial class RelicAssembler
                 // Unbound
                 return suffix;
             }
-            CheckBindingType(operand, binding, valueType);
-            return overrideType is null ? binding.Operand.Type : suffix;
+            var bound = CheckBindingType(operand, binding, valueType);
+            return overrideType is null ? bound.Type : suffix;
         }
         if(overrideType is { } literalType)
         {
@@ -280,12 +284,17 @@ partial class RelicAssembler
         return found is PrimitiveType.Modular ? null : found;
     }
 
-    private static void CheckBindingType(ReadOnlyMemory<char> name, BindingDefinition binding, OperandType? type)
+    private static OperandDefinition CheckBindingType(ReadOnlyMemory<char> name, BindingDefinition binding, OperandType? type)
     {
-        if(type is { } expected && binding.Operand.Type != expected)
+        if(binding.Operand is not { } operand)
         {
-            throw new ArgumentException($"'{name}' is bound to {FormatType(binding.Operand.Type)}, not {FormatType(expected)}.", nameof(name));
+            throw new ArgumentException($"'{name}' is untyped and can only be inlined into arrays.", nameof(name));
         }
+        if(type is { } expected && operand.Type != expected)
+        {
+            throw new ArgumentException($"'{name}' is bound to {FormatType(operand.Type)}, not {FormatType(expected)}.", nameof(name));
+        }
+        return operand;
     }
 
     private static string FormatType(OperandType type)
@@ -358,6 +367,10 @@ partial class RelicAssembler
         }
         // Items like in an array
         var content = operand.Slice(1, operand.Length - 2);
+        if(emptyRegex.IsMatch(content.Span))
+        {
+            return new();
+        }
         if(arrayLineRegex.Match(content) is not { Success: true } match)
         {
             throw new ArgumentException($"'{operand}' is not recognized as an array operand.", nameof(operand));
@@ -371,6 +384,8 @@ partial class RelicAssembler
         }
         return items;
     }
+
+    static readonly Regex emptyRegex = new($@"^{ws}$", regexOptions);
 
     private OperandSource ImmediateBlock(ReadOnlyMemory<char> operand, List<(ReadOnlyMemory<char> Text, ReadOnlyMemory<char> Type)> items, OperandType type)
     {

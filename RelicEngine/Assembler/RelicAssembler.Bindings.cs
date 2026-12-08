@@ -82,10 +82,18 @@ partial class RelicAssembler
         var anchor = new Anchor(definitionMemory);
         var (originalAnchor, originalIndex) = (activeAnchor, anchorIndex);
         (activeAnchor, anchorIndex) = (anchor, default);
-        OperandDefinition operand;
+        OperandDefinition? operand = null;
         try
         {
-            operand = ParseOperandDefinition(operandText, typeText);
+            if(typeText.IsEmpty && IsUntyped(operandText.Trim()))
+            {
+                // Only inlinable into arrays
+                InlineOperand(operandText, typeText);
+            }
+            else
+            {
+                operand = ParseOperandDefinition(operandText, typeText);
+            }
             FlushElements();
         }
         finally
@@ -156,25 +164,14 @@ partial class RelicAssembler
         var anchor = activeAnchor!;
         if(FindBinding(key) is { } definition)
         {
-            CheckBindingType(name, definition, type);
+            var operand = CheckBindingType(name, definition, type);
             if(type is { PrimitiveType: PrimitiveType.Modular, Size: { IsZero: false } modulus })
             {
                 // Pre-existing binding needs registering
                 Program.Memory.RegisterModulus(modulus);
             }
-
-            // Resize anchor to the size of the data written
-            FlushElements();
-
-            if(!anchor.Memory.Append(anchor, definition.Data))
-            {
-                throw new InvalidOperationException("Function does not fit in memory.");
-            }
-            foreach(var (blockType, length) in definition.Data.Length)
-            {
-                anchorIndex[blockType] += length;
-            }
-            return definition.Operand.Source;
+            AppendDefinition(definition);
+            return operand.Source;
         }
         var slotType = type;
         if(slotType is { PrimitiveType: PrimitiveType.Modular, Size: { IsZero: false } slotModulus })
@@ -192,10 +189,27 @@ partial class RelicAssembler
         return OperandSource.SingleImmediate;
     }
 
+    private void AppendDefinition(BindingDefinition definition)
+    {
+        var anchor = activeAnchor!;
+
+        // Resize anchor to the size of the data written
+        FlushElements();
+
+        if(!anchor.Memory.Append(anchor, definition.Data))
+        {
+            throw new InvalidOperationException("Function does not fit in memory.");
+        }
+        foreach(var (blockType, length) in definition.Data.Length)
+        {
+            anchorIndex[blockType] += length;
+        }
+    }
+
     private static void ResolveBinding(string key, LogicalAddress address, BindingDefinition definition)
     {
         var source = definition.Data;
-        if(definition.Operand.Type != address.Type || source.Length != Typed<BigInteger>.One(address.PrimitiveType, BigInteger.One))
+        if(definition.Operand?.Type != address.Type || source.Length != Typed<BigInteger>.One(address.PrimitiveType, BigInteger.One))
         {
             throw new ArgumentException($"'{key}' must be defined as exactly one {FormatType(address.Type)} value when used prior to definition.", nameof(definition));
         }
@@ -209,5 +223,6 @@ partial class RelicAssembler
     }
 
     [StructLayout(LayoutKind.Auto)]
-    readonly record struct BindingDefinition(OperandDefinition Operand, Anchor Data);
+    /// <param name="Operand">The operand the binding stands for, or null if it is untyped (only inlinable into arrays).</param>
+    readonly record struct BindingDefinition(OperandDefinition? Operand, Anchor Data);
 }
