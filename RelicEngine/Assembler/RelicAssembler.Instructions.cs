@@ -42,6 +42,7 @@ partial class RelicAssembler
         { $@"{op}-={op}(\+{op})*", OpCode.Sub, true },
         { $@"{op}\*={op}(\*{op})*", OpCode.Mul, true },
         { $@"{op}/={op}(\*{op})*", OpCode.Div, true },
+        { $@"{op}%={op}", OpCode.Mod, true },
         { $@"{op}={op}\+{ws}", OpCode.Incr },
         { $@"{op}={op}-{ws}", OpCode.Decr },
         // Before copy, which would take -x as an atom; -5 stays a negative literal
