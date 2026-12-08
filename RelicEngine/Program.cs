@@ -28,21 +28,23 @@ public class Program
 
     private void Print(ReadOnlySpan<LogicalAddress> arguments, Executor executor)
     {
-        if(arguments.Length > 0 && arguments[0].PrimitiveType == PrimitiveType.Symbolic && executor.Memory.Read<Symbol>(arguments[0])?.Value is Anchor anchor)
+        foreach(var argument in arguments)
         {
-            Output.Write(ReadString(anchor));
+            if(argument.PrimitiveType == PrimitiveType.Symbolic)
+            {
+                Output.Write(ReadString(executor.Memory, argument));
+            }
         }
     }
 
-    private static string ReadString(Anchor anchor)
+    private static string ReadString(LogicalMemory memory, LogicalAddress start)
     {
-        var memory = anchor.Memory;
         var builder = new StringBuilder();
         var size = memory.Size.Symbolic;
         Span<char> buffer = stackalloc char[2];
         for(BigInteger i = 0; i < size; i++)
         {
-            if(memory.Read<Symbol>(new(anchor, PrimitiveType.Symbolic, i)) is not { Value: { } value })
+            if(memory.Read<Symbol>(start with { Index = start.Index + i }) is not { Value: { } value })
             {
                 break;
             }

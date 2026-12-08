@@ -206,7 +206,7 @@ partial class RelicAssembler
 
     // lang=regex
     const string expr = @"([^][+*]|(?(open)[+*]|(?!))|(?<open>\[)|(?<-open>\]))+(?(open)(?!))";
-    static readonly Regex indexingOperand = new($@"^(?<anchor>{expr}){ws}\[{ws}(?<offset>{expr})({ws}\+{ws}(?<row>{expr})({ws}\*{ws}(?<stride>{expr}))?)?{ws}\]$", regexOptions);
+    static readonly Regex indexingOperand = new($@"^(?<anchor>{expr}){ws}\[{ws}((?<offset>{expr})({ws}\+{ws}(?<row>{expr})({ws}\*{ws}(?<stride>{expr}))?)?)?{ws}\]$", regexOptions);
     private OperandSource ParseOperandSource(ReadOnlyMemory<char> operand, OperandType? type)
     {
         return ParseOperandSource(operand, ref type);
@@ -220,7 +220,7 @@ partial class RelicAssembler
             return Constant(operand, ref type, inferredType);
         }
         var anchor = ParseOperandSource(operand.Slice(match.Groups["anchor"].ValueSpan), PrimitiveType.Symbolic);
-        var offset = ParseOperandSource(operand.Slice(match.Groups["offset"].ValueSpan), PrimitiveType.Integer);
+        var offset = match.Groups["offset"] is { Success: true } offsetGroup ? ParseOperandSource(operand.Slice(offsetGroup.ValueSpan), PrimitiveType.Integer) : null;
         var row = match.Groups["row"] is { Success: true } rowGroup ? ParseOperandSource(operand.Slice(rowGroup.ValueSpan), PrimitiveType.Integer) : null;
         var stride = match.Groups["stride"] is { Success: true } strideGroup ? ParseOperandSource(operand.Slice(strideGroup.ValueSpan), PrimitiveType.Integer) : null;
         return new(anchor, offset, row, stride);
