@@ -67,20 +67,71 @@ public sealed class Block<TElement>(Anchor anchor) : Block(anchor) where TElemen
     protected override void CopyTo(BigInteger sourceIndex, Block destination, BigInteger destinationIndex, BigInteger count)
     {
         var target = (Block<TElement>)destination;
-        for(BigInteger i = 0; i < count; i++)
+        bool backward = target == this && destinationIndex > sourceIndex && destinationIndex - sourceIndex < count;
+        while(count.Sign > 0)
         {
-            target.Write(destinationIndex + i, Read(sourceIndex + i));
+            int length;
+            if(backward)
+            {
+                // Runs ending at the last element
+                var last = count - 1;
+                length = RunLength(count, memory.GetPageOffset(sourceIndex + last) + 1, target.memory.GetPageOffset(destinationIndex + last) + 1);
+                CopyRun(sourceIndex + count - length, target, destinationIndex + count - length, length);
+            }
+            else
+            {
+                length = RunLength(count, memory.GetPageRemainder(sourceIndex), target.memory.GetPageRemainder(destinationIndex));
+                CopyRun(sourceIndex, target, destinationIndex, length);
+                sourceIndex += length;
+                destinationIndex += length;
+            }
+            count -= length;
         }
+    }
+
+    private void CopyRun(BigInteger sourceIndex, Block<TElement> target, BigInteger destinationIndex, int length)
+    {
+        var source = memory.GetSpan(sourceIndex, length, false);
+        if(source.IsEmpty)
+        {
+            // Missing page - set defaults
+            target.memory.GetSpan(destinationIndex, length, false).Clear();
+            return;
+        }
+        source.CopyTo(target.memory.GetSpan(destinationIndex, length, true));
     }
 
     protected override void SwapWith(BigInteger index, Block other, BigInteger otherIndex, BigInteger count)
     {
         var target = (Block<TElement>)other;
-        for(BigInteger i = 0; i < count; i++)
+        while(count.Sign > 0)
         {
-            var value = Read(index + i);
-            Write(index + i, target.Read(otherIndex + i));
-            target.Write(otherIndex + i, value);
+            var length = RunLength(count, memory.GetPageRemainder(index), target.memory.GetPageRemainder(otherIndex));
+            var first = memory.GetSpan(index, length, false);
+            var second = target.memory.GetSpan(otherIndex, length, false);
+            if(!first.IsEmpty || !second.IsEmpty)
+            {
+                if(first.IsEmpty)
+                {
+                    first = memory.GetSpan(index, length, true);
+                }
+                if(second.IsEmpty)
+                {
+                    second = target.memory.GetSpan(otherIndex, length, true);
+                }
+                for(int i = 0; i < length; i++)
+                {
+                    (first[i], second[i]) = (second[i], first[i]);
+                }
+            }
+            index += length;
+            otherIndex += length;
+            count -= length;
         }
+    }
+
+    private static int RunLength(BigInteger count, int first, int second)
+    {
+        return (int)BigInteger.Min(count, Math.Min(first, second));
     }
 }

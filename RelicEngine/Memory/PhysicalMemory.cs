@@ -48,6 +48,28 @@ public class PhysicalMemory<TElement> where TElement : struct, IEquatable<TEleme
 
     const int pageSize = 4096;
     static readonly BigInteger pageSizeBig = pageSize;
+
+    public int GetPageOffset(BigInteger index)
+    {
+        PageIndex(index, out var offset);
+        return offset;
+    }
+
+    public int GetPageRemainder(BigInteger index) => pageSize - GetPageOffset(index);
+
+    public Span<TElement> GetSpan(BigInteger index, int length, bool create)
+    {
+        var pageId = PageIndex(index, out var offset);
+        if(!pages.TryGetValue(pageId, out var page))
+        {
+            if(!create)
+            {
+                return default;
+            }
+            pages[pageId] = page = new();
+        }
+        return page.Slice(offset, length);
+    }
     private BigInteger PageIndex(BigInteger index, out int pageIndex)
     {
         var pageId = BigInteger.DivRem(index, pageSizeBig, out var remainder);
@@ -65,5 +87,7 @@ public class PhysicalMemory<TElement> where TElement : struct, IEquatable<TEleme
         readonly TElement[] storage = new TElement[pageSize];
 
         public ref TElement this[int index] => ref storage[index];
+
+        public Span<TElement> Slice(int start, int length) => storage.AsSpan(start, length);
     }
 }
