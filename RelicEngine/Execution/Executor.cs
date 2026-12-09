@@ -199,6 +199,11 @@ public abstract class Executor(LogicalMemory memory)
         }
         var destination = operands[0];
         var type = destination.PrimitiveType;
+        if(type == PrimitiveType.Fractional)
+        {
+            FractionalBinary(opcode, operands);
+            return;
+        }
         if(ReadNumber(destination, type) is not { } value)
         {
             return;
@@ -221,6 +226,57 @@ public abstract class Executor(LogicalMemory memory)
         WriteNumber(destination, value);
     }
 
+    private void FractionalBinary(OpCode opcode, ReadOnlySpan<LogicalAddress> operands)
+    {
+        var destination = operands[0];
+        if(Memory.Read<Fractional>(destination) is not { } value)
+        {
+            return;
+        }
+        if(ApplyFractional(opcode, operands[1], operands[2]) is { } initial)
+        {
+            value = initial;
+        }
+        foreach(var operand in operands[3..])
+        {
+            if(ApplyFractional(opcode, value, operand) is { } result)
+            {
+                value = result;
+            }
+        }
+        WriteFractional(destination, value);
+    }
+
+    private Fractional? ApplyFractional(OpCode opcode, LogicalAddress a, LogicalAddress b)
+    {
+        if(a.PrimitiveType == PrimitiveType.Integer)
+        {
+            // Integer multiple, commutative
+            (a, b) = (b, a);
+        }
+        return ReadFractional(a) is { } value ? ApplyFractional(opcode, value, b) : null;
+    }
+
+    private Fractional? ApplyFractional(OpCode opcode, Fractional a, LogicalAddress operand)
+    {
+        if(operand.PrimitiveType == PrimitiveType.Integer)
+        {
+            return opcode == OpCode.Mul && Memory.Read<BigInteger>(operand) is { } n ? a * n : null;
+        }
+        if(ReadFractional(operand) is not { } b)
+        {
+            return null;
+        }
+        return opcode switch {
+            OpCode.Add => a + b,
+            OpCode.Sub => a - b,
+            OpCode.Mul => a * b,
+            OpCode.Min => Fractional.Min(a, b),
+            OpCode.Max => Fractional.Max(a, b),
+            _ => null
+        };
+    }
+
     protected virtual void Unary(OpCode opcode, ReadOnlySpan<LogicalAddress> operands)
     {
         if(operands.Length < 2)
@@ -229,6 +285,19 @@ public abstract class Executor(LogicalMemory memory)
         }
         var (destination, source) = (operands[0], operands[1]);
         var type = destination.PrimitiveType;
+        if(type == PrimitiveType.Fractional)
+        {
+            Fractional? fractionalResult = ReadFractional(source) is not { } fraction ? null : opcode switch {
+                OpCode.Neg => -fraction,
+                OpCode.Inv => ~fraction,
+                _ => null
+            };
+            if(fractionalResult is { } fractionalWritten)
+            {
+                WriteFractional(destination, fractionalWritten);
+            }
+            return;
+        }
         if(ReadNumber(source, type) is not { } value)
         {
             return;
@@ -238,7 +307,7 @@ public abstract class Executor(LogicalMemory memory)
             OpCode.Decr => value - 1,
             OpCode.Neg => -value,
             OpCode.Abs => BigInteger.Abs(value),
-            OpCode.Inv => (type == PrimitiveType.Fractional ? fractionalMask : BigInteger.One) - value,
+            OpCode.Inv => BigInteger.One - value,
             _ => null
         };
         if(result is { } written)
@@ -282,18 +351,18 @@ public abstract class Executor(LogicalMemory memory)
         WriteNumber(destination, value);
     }
 
-    private readonly record struct Comparand(OperandType Type, BigInteger Number, Symbol Symbol);
+    private readonly record struct Comparand(OperandType Type, BigInteger Number, Fractional Fraction, Symbol Symbol);
 
     private Comparand? ReadComparand(LogicalAddress address)
     {
         switch(address.PrimitiveType)
         {
             case PrimitiveType.Integer or PrimitiveType.Modular:
-                return Memory.Read<BigInteger>(address) is { } integer ? new(address.Type, integer, default) : null;
+                return Memory.Read<BigInteger>(address) is { } integer ? new(address.Type, integer, default, default) : null;
             case PrimitiveType.Fractional:
-                return Memory.Read<Fractional>(address) is { } fractional ? new(address.Type, fractional.Value, default) : null;
+                return Memory.Read<Fractional>(address) is { } fractional ? new(address.Type, default, fractional, default) : null;
             case PrimitiveType.Symbolic:
-                return Memory.Read<Symbol>(address) is { } symbol ? new(address.Type, default, symbol) : null;
+                return Memory.Read<Symbol>(address) is { } symbol ? new(address.Type, default, default, symbol) : null;
             default:
                 return null;
         }
@@ -302,14 +371,19 @@ public abstract class Executor(LogicalMemory memory)
     private bool Compare(OpCode opcode, Comparand a, Comparand b)
     {
         return opcode switch {
-            OpCode.Gt => a.Number > b.Number,
-            OpCode.Gte => a.Number >= b.Number,
-            OpCode.Lt => a.Number < b.Number,
-            OpCode.Lte => a.Number <= b.Number,
+            OpCode.Gt => Order(a, b) > 0,
+            OpCode.Gte => Order(a, b) >= 0,
+            OpCode.Lt => Order(a, b) < 0,
+            OpCode.Lte => Order(a, b) <= 0,
             OpCode.Eq => AreEqual(a, b),
             OpCode.Neq => !AreEqual(a, b),
             _ => false
         };
+    }
+
+    private static int Order(Comparand a, Comparand b)
+    {
+        return a.Type.PrimitiveType == PrimitiveType.Fractional ? a.Fraction.CompareTo(b.Fraction) : a.Number.CompareTo(b.Number);
     }
 
     private bool AreEqual(Comparand a, Comparand b)
@@ -322,6 +396,8 @@ public abstract class Executor(LogicalMemory memory)
                 // Congruence
                 var modulus = a.Type.Size.IsZero ? Memory.CommonModulus : a.Type.Size;
                 return (a.Number - b.Number) % modulus == 0;
+            case PrimitiveType.Fractional:
+                return a.Fraction == b.Fraction;
             default:
                 return a.Number == b.Number;
         }
@@ -339,6 +415,13 @@ public abstract class Executor(LogicalMemory memory)
             if(source.PrimitiveType == PrimitiveType.Symbolic && Memory.Read<Symbol>(source) is { } symbol && Memory.Resolve<Symbol>(destination) is { } target)
             {
                 target.Value = symbol;
+            }
+        }
+        else if(destination.PrimitiveType == PrimitiveType.Fractional)
+        {
+            if(ReadFractional(source) is { } fraction)
+            {
+                WriteFractional(destination, fraction);
             }
         }
         else if(ReadNumber(source, destination.PrimitiveType) is { } value)
@@ -366,12 +449,11 @@ public abstract class Executor(LogicalMemory memory)
         {
             return null;
         }
-        bool fractional = type == PrimitiveType.Fractional;
         BigInteger? result = opcode switch {
             OpCode.Add => a + b,
             OpCode.Sub => a - b,
-            OpCode.Mul => fractional ? (a * b) >> 64 : a * b,
-            OpCode.Div => fractional ? (a << 64) / b : a / b,
+            OpCode.Mul => a * b,
+            OpCode.Div => a / b,
             OpCode.Mod => a % b,
             OpCode.Min => BigInteger.Min(a, b),
             OpCode.Max => BigInteger.Max(a, b),
@@ -382,11 +464,20 @@ public abstract class Executor(LogicalMemory memory)
 
     private BigInteger? ReadNumber(LogicalAddress address, PrimitiveType type)
     {
-        if(type == PrimitiveType.Fractional)
+        return IsInteger(type) && IsInteger(address.PrimitiveType) ? Memory.Read<BigInteger>(address) : null;
+    }
+
+    private Fractional? ReadFractional(LogicalAddress address)
+    {
+        return address.PrimitiveType == PrimitiveType.Fractional ? Memory.Read<Fractional>(address) : null;
+    }
+
+    private void WriteFractional(LogicalAddress address, Fractional value)
+    {
+        if(Memory.Resolve<Fractional>(address) is { } fractional)
         {
-            return address.PrimitiveType == PrimitiveType.Fractional && Memory.Read<Fractional>(address) is { } fractional ? fractional.Value : null;
+            fractional.Value = value;
         }
-        return IsInteger(address.PrimitiveType) ? Memory.Read<BigInteger>(address) : null;
     }
 
     protected static bool IsInteger(PrimitiveType type)
@@ -407,16 +498,9 @@ public abstract class Executor(LogicalMemory memory)
                     integer.Value = value;
                 }
                 break;
-            case PrimitiveType.Fractional:
-                if(Memory.Resolve<Fractional>(address) is { } fractional)
-                {
-                    fractional.Value = new((ulong)value);
-                }
-                break;
         }
     }
 
-    static readonly BigInteger fractionalMask = UInt64.MaxValue;
     private BigInteger Wrap(PrimitiveType type, BigInteger value)
     {
         switch(type)
@@ -429,8 +513,6 @@ public abstract class Executor(LogicalMemory memory)
                     value += modulus;
                 }
                 return value;
-            case PrimitiveType.Fractional:
-                return value & fractionalMask;
             default:
                 return value;
         }

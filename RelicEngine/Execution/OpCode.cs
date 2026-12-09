@@ -59,11 +59,12 @@ public sealed class OpCodeInfo
     // Target first
     static readonly OpCodeInfo[] call = { new([symbolic], false), new([symbolic, any], true) };
     static readonly OpCodeInfo[] block = { new([symbolic, integer], false), new([symbolic, integer, any], true) };
-    static readonly OpCodeInfo[] ring = Uniform(3, true, integer, modular);
-    static readonly OpCodeInfo[] multiplication = Uniform(3, true, integer, modular, fractional);
+    static readonly OpCodeInfo[] addition = Uniform(3, true, integer, modular, fractional);
+    static readonly OpCodeInfo[] multiplication = [.. Uniform(3, true, integer, modular, fractional), new([fractional, integer, fractional], false), new([fractional, fractional, integer], false)];
     static readonly OpCodeInfo[] division = Uniform(3, true, integer);
     static readonly OpCodeInfo[] extremum = Uniform(3, true, integer, fractional);
     static readonly OpCodeInfo[] unary = Uniform(2, false, integer, modular);
+    static readonly OpCodeInfo[] negation = Uniform(2, false, integer, modular, fractional);
     static readonly OpCodeInfo[] absolute = Uniform(2, false, integer);
     static readonly OpCodeInfo[] inversion = Uniform(2, false, integer, modular, fractional);
     static readonly OpCodeInfo[] ordering = Relational(integer, fractional);
@@ -120,11 +121,12 @@ public sealed class OpCodeInfo
             OpCode.Nop => none,
             OpCode.Call => call,
             OpCode.Block => block,
-            OpCode.Add or OpCode.Sub => ring,
+            OpCode.Add or OpCode.Sub => addition,
             OpCode.Mul => multiplication,
             OpCode.Div or OpCode.Mod => division,
             OpCode.Min or OpCode.Max => extremum,
-            OpCode.Incr or OpCode.Decr or OpCode.Neg => unary,
+            OpCode.Incr or OpCode.Decr => unary,
+            OpCode.Neg => negation,
             OpCode.Inv => inversion,
             OpCode.Abs => absolute,
             OpCode.Gt or OpCode.Gte or OpCode.Lt or OpCode.Lte => ordering,
