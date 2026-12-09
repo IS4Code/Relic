@@ -1,5 +1,4 @@
 ﻿using System;
-using System.ComponentModel;
 using System.Numerics;
 
 namespace RelicEngine.Memory;
@@ -106,23 +105,86 @@ public class LogicalMemory
     public bool Swap(LogicalAddress a, LogicalAddress b)
     {
         EnsureSameType(a, b);
-        return a.PrimitiveType switch {
-            PrimitiveType.Integer or PrimitiveType.Modular => Swap<BigInteger>(a, b),
-            PrimitiveType.Fractional => Swap<Fractional>(a, b),
-            PrimitiveType.Symbolic => Swap<Symbol>(a, b),
-            _ => throw new InvalidEnumArgumentException(nameof(a), (int)a.PrimitiveType, typeof(PrimitiveType))
-        };
-    }
-
-    public bool Swap<TValue>(LogicalAddress a, LogicalAddress b) where TValue : struct, IEquatable<TValue>
-    {
-        EnsureSameType(a, b);
-        if(Resolve<TValue>(a) is not { } first || Resolve<TValue>(b) is not { } second)
+        if(Resolve(a) is not { } first || Resolve(b) is not { } second)
         {
             return false;
         }
-        (first.Value, second.Value) = (second.Value, first.Value);
+        first.SwapWith(second);
         return true;
+    }
+
+    public bool CopyBlock(LogicalAddress destination, LogicalAddress source, BigInteger count)
+    {
+        EnsureSameType(destination, source);
+        return ForEachRun(source, destination, count, static (source, destination, length) => Block.Copy(source.Block, source.Index, destination.Block, destination.Index, length));
+    }
+
+    public bool SwapBlock(LogicalAddress a, LogicalAddress b, BigInteger count)
+    {
+        EnsureSameType(a, b);
+        return ForEachRun(a, b, count, static (a, b, length) => Block.Swap(a.Block, a.Index, b.Block, b.Index, length));
+    }
+
+    public BigInteger? GetDistance(LogicalAddress from, LogicalAddress to)
+    {
+        EnsureSameType(from, to);
+        if(ResolveBlock(from, out var fromIndex) is not { } fromBlock || ResolveBlock(to, out var toIndex) is not { } toBlock)
+        {
+            return null;
+        }
+        var distance = toIndex - fromIndex;
+        for(var anchor = fromBlock.Anchor; anchor != toBlock.Anchor; anchor = anchor.Right)
+        {
+            distance += anchor.GetBlock(from).Length;
+        }
+        var size = this.size[from.PrimitiveType];
+        distance %= size;
+        return distance.Sign < 0 ? distance + size : distance;
+    }
+
+    private bool ForEachRun(LogicalAddress a, LogicalAddress b, BigInteger count, Action<PhysicalAddress, PhysicalAddress, BigInteger> action)
+    {
+        var step = count.Sign;
+        var remaining = BigInteger.Abs(count);
+        while(!remaining.IsZero)
+        {
+            if(ResolveRun(a, step, out var first, out var firstLength) is not { } firstBlock || ResolveRun(b, step, out var second, out var secondLength) is not { } secondBlock)
+            {
+                return false;
+            }
+            var length = BigInteger.Min(remaining, BigInteger.Min(firstLength, secondLength));
+            if(firstBlock == secondBlock)
+            {
+                var distance = BigInteger.Abs(first - second);
+                if(!distance.IsZero && distance < length)
+                {
+                    length = distance;
+                }
+            }
+            if(step < 0)
+            {
+                // Runs are copied from their lowest index
+                first -= length - 1;
+                second -= length - 1;
+            }
+            action(new(firstBlock, first), new(secondBlock, second), length);
+            a = a with { Index = a.Index + step * length };
+            b = b with { Index = b.Index + step * length };
+            remaining -= length;
+        }
+        return true;
+    }
+
+    private Block? ResolveRun(LogicalAddress address, int step, out BigInteger physicalIndex, out BigInteger length)
+    {
+        if(ResolveBlock(address, out var index) is not { } block)
+        {
+            (physicalIndex, length) = (default, default);
+            return null;
+        }
+        physicalIndex = block.GetPhysicalIndex(index);
+        length = step < 0 ? index + 1 : block.Length - index;
+        return block;
     }
 
     private static void EnsureSameType(LogicalAddress a, LogicalAddress b)

@@ -45,7 +45,13 @@ public abstract class Block(Anchor anchor)
         source.CopyTo(sourceIndex, destination, destinationIndex, count);
     }
 
+    public static void Swap(Block a, BigInteger aIndex, Block b, BigInteger bIndex, BigInteger count)
+    {
+        a.SwapWith(aIndex, b, bIndex, count);
+    }
+
     protected abstract void CopyTo(BigInteger sourceIndex, Block destination, BigInteger destinationIndex, BigInteger count);
+    protected abstract void SwapWith(BigInteger index, Block other, BigInteger otherIndex, BigInteger count);
 
     public sealed override int GetHashCode() => base.GetHashCode();
 }
@@ -64,6 +70,17 @@ public sealed class Block<TElement>(Anchor anchor) : Block(anchor) where TElemen
         for(BigInteger i = 0; i < count; i++)
         {
             target.Write(destinationIndex + i, Read(sourceIndex + i));
+        }
+    }
+
+    protected override void SwapWith(BigInteger index, Block other, BigInteger otherIndex, BigInteger count)
+    {
+        var target = (Block<TElement>)other;
+        for(BigInteger i = 0; i < count; i++)
+        {
+            var value = Read(index + i);
+            Write(index + i, target.Read(otherIndex + i));
+            target.Write(otherIndex + i, value);
         }
     }
 }

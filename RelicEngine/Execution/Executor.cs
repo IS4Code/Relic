@@ -30,6 +30,9 @@ public abstract class Executor(LogicalMemory memory)
             case OpCode.Swap:
                 Swap(operands);
                 break;
+            case OpCode.Block:
+                Block(operands);
+                break;
             case OpCode.ReDim or OpCode.ReDimAdd or OpCode.ReDimSub:
                 ReDim(opcode, operands);
                 break;
@@ -41,6 +44,8 @@ public abstract class Executor(LogicalMemory memory)
 
     protected abstract void Call(Anchor target, ReadOnlySpan<LogicalAddress> arguments);
 
+    protected abstract void Repeat(Symbol target, BigInteger count, ReadOnlySpan<LogicalAddress> operands);
+
     protected virtual void SystemCall(Symbol target, ReadOnlySpan<LogicalAddress> arguments)
     {
         if(target.Value is SystemFunction function)
@@ -51,22 +56,91 @@ public abstract class Executor(LogicalMemory memory)
 
     private void Invoke(ReadOnlySpan<LogicalAddress> operands)
     {
-        if(operands.Length == 0 || operands[0].PrimitiveType != PrimitiveType.Symbolic || Memory.Read<Symbol>(operands[0]) is not { } target)
+        if(operands.Length == 0 || ReadTarget(operands[0]) is not { } target)
         {
             return;
         }
+        Invoke(target, operands[1..]);
+    }
+
+    protected void Invoke(Symbol target, ReadOnlySpan<LogicalAddress> arguments)
+    {
         switch(target.Value)
         {
             case Anchor anchor:
-                Call(anchor, operands[1..]);
+                Call(anchor, arguments);
                 break;
             case OpCode intrinsic:
-                Execute(intrinsic, operands[1..]);
+                if(OpCodeInfo.IsValid(intrinsic, arguments))
+                {
+                    Execute(intrinsic, arguments);
+                }
                 break;
             default:
-                SystemCall(target, operands[1..]);
+                SystemCall(target, arguments);
                 break;
         }
+    }
+
+    private Symbol? ReadTarget(LogicalAddress address)
+    {
+        return address.PrimitiveType == PrimitiveType.Symbolic ? Memory.Read<Symbol>(address) : null;
+    }
+
+    protected virtual void Block(ReadOnlySpan<LogicalAddress> operands)
+    {
+        if(
+            operands.Length < 2 ||
+            ReadTarget(operands[0]) is not { } target ||
+            !IsInteger(operands[1].PrimitiveType) ||
+            Memory.Read<BigInteger>(operands[1]) is not { } count ||
+            count.IsZero
+        )
+        {
+            return;
+        }
+        var rest = operands[2..];
+        if(target.Value is OpCode opCode && !OpCodeInfo.IsValid(opCode, rest))
+        {
+            // Invalid
+            return;
+        }
+        if(OutputIsRight(rest, count))
+        {
+            // Start from the far end
+            var reversed = new LogicalAddress[rest.Length];
+            var shift = count - count.Sign;
+            for(int i = 0; i < rest.Length; i++)
+            {
+                reversed[i] = rest[i] with { Index = rest[i].Index + shift };
+            }
+            rest = reversed;
+            count = -count;
+        }
+        switch(target.Value)
+        {
+            // Same as repetition
+            case OpCode.Copy:
+                Memory.CopyBlock(rest[0], rest[1], count);
+                break;
+            case OpCode.Swap:
+                Memory.SwapBlock(rest[0], rest[1], count);
+                break;
+            default:
+                Repeat(target, count, rest);
+                break;
+        }
+    }
+
+    private bool OutputIsRight(ReadOnlySpan<LogicalAddress> operands, BigInteger count)
+    {
+        if(operands.Length < 2 || operands[0].PrimitiveType != operands[1].PrimitiveType)
+        {
+            return false;
+        }
+        var (output, input) = (operands[0], operands[1]);
+        var distance = count.Sign > 0 ? Memory.GetDistance(input, output) : Memory.GetDistance(output, input);
+        return distance is { } ahead && !ahead.IsZero && ahead < BigInteger.Abs(count);
     }
 
     private Anchor? ReadAnchor(LogicalAddress address)

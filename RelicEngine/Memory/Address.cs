@@ -22,6 +22,11 @@ public readonly record struct PhysicalAddress(Block Block, BigInteger Index)
     {
         Block.Copy(Block, Index, destination.Block, destination.Index, 1);
     }
+
+    public void SwapWith(PhysicalAddress other)
+    {
+        Block.Swap(Block, Index, other.Block, other.Index, 1);
+    }
 }
 
 [StructLayout(LayoutKind.Auto)]

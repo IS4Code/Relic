@@ -11,6 +11,8 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
     // TODO Limit size
     readonly List<Frame> callStack = new();
     Frame frame;
+    // Count of entered functions
+    long entered;
 
     readonly List<LogicalAddress> operandsBuffer = new(4);
     public void Run()
@@ -22,6 +24,12 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         }
         while(frame.Code is { } current)
         {
+            if(frame.Repetition is not null)
+            {
+                // Returned from a repeated call
+                Resume();
+                continue;
+            }
             if(Memory.Read<Symbol>(new(current, PrimitiveType.Symbolic, frame.CodeIndex.Symbolic++)) is not { } instructionSymbol)
             {
                 // TODO Singularity
@@ -68,19 +76,49 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
             }
 
             frame.Returning = instruction.Returning;
+            var before = entered;
             Execute(instruction.OpCode, CollectionsMarshal.AsSpan(operandsBuffer));
-            if(frame.Returning)
+            if(entered == before)
             {
-                // Still the same function (an anchor call enters a new frame)
-                Return();
+                // Still the same function
+                Resume();
             }
+        }
+    }
+
+    protected override void Repeat(Symbol target, BigInteger count, ReadOnlySpan<LogicalAddress> operands)
+    {
+        frame.Repetition = new(target, count, operands.ToArray(), frame.Repetition);
+    }
+
+    private void Resume()
+    {
+        var before = entered;
+        while(frame.Repetition is { } repetition)
+        {
+            // Run pending repetition
+            if(!repetition.MoveNext())
+            {
+                frame.Repetition = repetition.Outer;
+                continue;
+            }
+            Invoke(repetition.Target, repetition.Operands);
+            if(entered != before)
+            {
+                // Continues when the function returns
+                return;
+            }
+        }
+        if(frame.Returning)
+        {
+            Return();
         }
     }
 
     protected override void Call(Anchor target, ReadOnlySpan<LogicalAddress> arguments)
     {
         // Ignore returning frames (from tail call)
-        if(frame is not ({ Code: null } or { Returning: true, Arguments: null }))
+        if(frame is not ({ Code: null } or { Returning: true, Arguments: null, Repetition: null }))
         {
             callStack.Add(frame);
         }
@@ -90,6 +128,7 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
     private void Enter(Anchor target, Arguments? arguments)
     {
         frame = new() { Code = target, Arguments = arguments };
+        entered++;
     }
 
     private void Return()
@@ -106,7 +145,7 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
             frame = callStack[^1];
             callStack.RemoveAt(callStack.Count - 1);
         }
-        while(frame.Returning);
+        while(frame is { Returning: true, Repetition: null });
     }
 
     private Arguments? PushArguments(Anchor target, ReadOnlySpan<LogicalAddress> values)
@@ -283,11 +322,36 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
     readonly record struct Argument(PhysicalAddress? Source, PhysicalAddress Slot);
     sealed record Arguments(Anchor Stack, Typed<BigInteger> PushedSize, Argument[] Values);
 
+    sealed class Repetition(Symbol target, BigInteger count, LogicalAddress[] operands, Repetition? outer)
+    {
+        readonly LogicalAddress[] current = new LogicalAddress[operands.Length];
+        BigInteger index;
+
+        public Symbol Target => target;
+        public Repetition? Outer => outer;
+        public ReadOnlySpan<LogicalAddress> Operands => current;
+
+        public bool MoveNext()
+        {
+            if(index == BigInteger.Abs(count))
+            {
+                return false;
+            }
+            var offset = count.Sign * index++;
+            for(int i = 0; i < operands.Length; i++)
+            {
+                current[i] = operands[i] with { Index = operands[i].Index + offset };
+            }
+            return true;
+        }
+    }
+
     record struct Frame
     {
         public Anchor? Code;
         public Typed<BigInteger> CodeIndex;
         public Arguments? Arguments;
         public bool Returning;
+        public Repetition? Repetition;
     }
 }

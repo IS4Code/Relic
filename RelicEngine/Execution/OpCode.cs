@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using RelicEngine.Memory;
 
 namespace RelicEngine.Execution;
 
@@ -32,6 +34,7 @@ public enum OpCode
 
     Copy,
     Swap,
+    Block,
 
     ReDim,
     ReDimAdd,
@@ -55,6 +58,7 @@ public sealed class OpCodeInfo
     static readonly OpCodeInfo[] none = { new([], false) };
     // Target first
     static readonly OpCodeInfo[] call = { new([symbolic], false), new([symbolic, any], true) };
+    static readonly OpCodeInfo[] block = { new([symbolic, integer], false), new([symbolic, integer, any], true) };
     static readonly OpCodeInfo[] ring = Uniform(3, true, integer, modular);
     static readonly OpCodeInfo[] multiplication = Uniform(3, true, integer, modular, fractional);
     static readonly OpCodeInfo[] division = Uniform(3, true, integer);
@@ -115,6 +119,7 @@ public sealed class OpCodeInfo
         return (opCode switch {
             OpCode.Nop => none,
             OpCode.Call => call,
+            OpCode.Block => block,
             OpCode.Add or OpCode.Sub => ring,
             OpCode.Mul => multiplication,
             OpCode.Div or OpCode.Mod => division,
@@ -213,16 +218,36 @@ public sealed class OpCodeInfo
             }
             start = 1;
         }
-        var types = new OperandType?[operands.Count - start];
+        var length = operands.Count - start;
+        TypeBuffer buffer = default;
+        Span<OperandType?> types = length <= TypeBuffer.Length ? buffer[..length] : new OperandType?[length];
         for(int i = 0; i < types.Length; i++)
         {
             types[i] = operands[start + i].Type;
         }
         foreach(var info in Get(instruction.OpCode))
         {
-            if(info.TryMatch(types, instruction.Reflexive, out _))
+            if(info.Matches(types, instruction.Reflexive, out _))
             {
                 matchingInfo = info;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static bool IsValid(OpCode opCode, ReadOnlySpan<LogicalAddress> operands)
+    {
+        TypeBuffer buffer = default;
+        Span<OperandType?> types = operands.Length <= TypeBuffer.Length ? buffer[..operands.Length] : new OperandType?[operands.Length];
+        for(int i = 0; i < types.Length; i++)
+        {
+            types[i] = operands[i].Type;
+        }
+        foreach(var info in Get(opCode))
+        {
+            if(info.Matches(types, false, out _))
+            {
                 return true;
             }
         }
@@ -234,9 +259,9 @@ public sealed class OpCodeInfo
         return instruction.Reflexive && operand > 0 ? operand + 1 : operand;
     }
 
-    private bool TryMatch(ReadOnlySpan<OperandType?> types, bool reflexive, out OperandType?[] candidates)
+    private bool Matches(ReadOnlySpan<OperandType?> types, bool reflexive, out BigInteger modulus)
     {
-        candidates = new OperandType?[types.Length];
+        modulus = BigInteger.Zero;
         int count = types.Length;
         if(reflexive)
         {
@@ -252,7 +277,6 @@ public sealed class OpCodeInfo
             return false;
         }
         // Modulars of unspecified size must all agree
-        var modulus = BigInteger.Zero;
         for(int slot = 0; slot < count; slot++)
         {
             if(types[reflexive && slot > 0 ? slot - 1 : slot] is not { } type || this[slot].ValidType is not { } valid)
@@ -272,6 +296,17 @@ public sealed class OpCodeInfo
                 modulus = type.Size;
             }
         }
+        return true;
+    }
+
+    private bool TryMatch(ReadOnlySpan<OperandType?> types, bool reflexive, out OperandType?[] candidates)
+    {
+        candidates = new OperandType?[types.Length];
+        if(!Matches(types, reflexive, out var modulus))
+        {
+            return false;
+        }
+        int count = reflexive ? types.Length + 1 : types.Length;
         var conflicting = new bool[types.Length];
         for(int slot = 0; slot < count; slot++)
         {
@@ -293,6 +328,14 @@ public sealed class OpCodeInfo
             candidates[operand] = candidate;
         }
         return true;
+    }
+
+    [InlineArray(Length)]
+    struct TypeBuffer
+    {
+        public const int Length = 128;
+
+        OperandType? element;
     }
 }
 
