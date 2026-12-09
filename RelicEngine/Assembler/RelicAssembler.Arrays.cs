@@ -1,7 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Numerics;
 using System.Text.RegularExpressions;
 using RelicEngine.Execution;
+using RelicEngine.Memory;
 
 namespace RelicEngine.Assembler;
 
@@ -11,6 +13,55 @@ partial class RelicAssembler
     const string separator = @"(\s|/\*[^*]*\*+([^/*][^*]*\*+)*/)+";
 
     static readonly Regex arrayLineRegex = new($@"^{ws}{operand}({separator}{operand})*{ws}$", regexOptions);
+
+    // lang=regex
+    const string sizeItem = $@"(?<size>-?\w+){ws}:{ws}(?<sizeType>[ifms])";
+
+    static readonly Regex sizesRegex = new($@"^{ws}({sizeItem}({separator}{sizeItem})*)?{ws}$", regexOptions);
+
+    private void DeclareExtents(ReadOnlyMemory<char> sizes)
+    {
+        if(sizesRegex.Match(sizes) is not { Success: true } match)
+        {
+            throw new ArgumentException($"'{sizes}' is not recognized as array sizes.", nameof(sizes));
+        }
+        var sizeCaptures = match.Groups["size"].Captures;
+        var typeCaptures = match.Groups["sizeType"].Captures;
+        for(int i = 0; i < sizeCaptures.Count; i++)
+        {
+            var type = typeCaptures[i].ValueSpan[0] switch {
+                'i' => PrimitiveType.Integer,
+                'm' => PrimitiveType.Modular,
+                'f' => PrimitiveType.Fractional,
+                _ => PrimitiveType.Symbolic
+            };
+            if(declaredExtents[type] is not null)
+            {
+                throw new ArgumentException($"The size of {type} elements is given more than once in '{sizes}'.", nameof(sizes));
+            }
+            var extent = ReadSize(sizes.Slice(sizeCaptures[i].ValueSpan));
+            var anchor = activeAnchor!;
+            if(!anchor.Memory.Resize(new(anchor, type, extent)))
+            {
+                throw new InvalidOperationException("Block does not fit in memory.");
+            }
+            declaredExtents[type] = extent;
+        }
+    }
+
+    private BigInteger ReadSize(ReadOnlyMemory<char> sizeText)
+    {
+        if(identifierRegex.IsMatch(sizeText.Span) && FindBinding(bindingsNameTable.Add(sizeText)) is null)
+        {
+            throw new ArgumentException($"'{sizeText}' must be bound before it is used as an array size.", nameof(sizeText));
+        }
+        var binding = OperandToBinding(sizeText, "i".AsMemory());
+        if(binding.Operand?.Source.TryGetImmediate(out int count) != true || count != 1)
+        {
+            throw new ArgumentException($"'{sizeText}' is not a single integer value.", nameof(sizeText));
+        }
+        return definitionMemory.Read<BigInteger>(new(binding.Data, PrimitiveType.Integer, 0)) ?? BigInteger.Zero;
+    }
 
     private void ArrayLine(ReadOnlyMemory<char> line)
     {

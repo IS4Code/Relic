@@ -192,16 +192,13 @@ partial class RelicAssembler
     private void AppendDefinition(BindingDefinition definition)
     {
         var anchor = activeAnchor!;
-
-        // Resize anchor to the size of the data written
-        FlushElements();
-
-        if(!anchor.Memory.Append(anchor, definition.Data))
+        var data = definition.Data;
+        foreach(var (blockType, length) in data.Length)
         {
-            throw new InvalidOperationException("Function does not fit in memory.");
-        }
-        foreach(var (blockType, length) in definition.Data.Length)
-        {
+            // Copy to the end
+            var source = data[blockType];
+            var target = anchor[blockType];
+            Block.Copy(source, source.GetPhysicalIndex(0), target, target.GetPhysicalIndex(anchorIndex[blockType]), length);
             anchorIndex[blockType] += length;
         }
     }

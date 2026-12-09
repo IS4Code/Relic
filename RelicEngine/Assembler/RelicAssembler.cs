@@ -13,6 +13,7 @@ public partial class RelicAssembler
     bool blockComment;
     Anchor? activeAnchor;
     Typed<BigInteger> anchorIndex;
+    Typed<BigInteger?> declaredExtents;
     Mode mode;
 
     enum Mode
@@ -130,7 +131,7 @@ public partial class RelicAssembler
         return -1;
     }
 
-    static readonly Regex topRegex = new($@"^({ws}(?<func>\w+){ws}\(\){ws}|{ws}(?<array>\w+){ws}\[{ws}\]{ws}|{ws})$", regexOptions);
+    static readonly Regex topRegex = new($@"^({ws}(?<func>\w+){ws}\(\){ws}|{ws}(?<array>\w+){ws}\[(?<sizes>[^\]]*)\]{ws}|{ws})$", regexOptions);
     static readonly Regex blockRegex = new($@"^{ws}(?<end>end{ws})?$", regexOptions);
     static readonly Regex bindRegex = new($@"^{ws}(?<name>[^\W\d]\w*){ws}:={op}$", regexOptions);
     private void Line(ReadOnlyMemory<char> line)
@@ -160,6 +161,7 @@ public partial class RelicAssembler
                 else if(match.Groups["array"] is { Success: true, ValueSpan: var arrayName })
                 {
                     EnterAnchor(line.Slice(arrayName), Mode.Array);
+                    DeclareExtents(line.Slice(match.Groups["sizes"].ValueSpan));
                 }
                 return;
             case Mode.Function:
@@ -195,21 +197,35 @@ public partial class RelicAssembler
         BindSymbol(name, new(anchor));
         activeAnchor = anchor;
         anchorIndex = default;
+        declaredExtents = default;
         this.mode = mode;
         EnterScope();
     }
 
     private void ExitAnchor()
     {
-        FlushElements();
+        foreach(var (type, extent) in declaredExtents)
+        {
+            if(extent is { } declared && anchorIndex[type] > BigInteger.Abs(declared))
+            {
+                throw new ArgumentException($"The array has {anchorIndex[type]} {type} elements which is more than its declared size {declared}.");
+            }
+        }
+        FlushElements(declaredExtents);
+        declaredExtents = default;
         ExitScope();
     }
 
-    private void FlushElements()
+    private void FlushElements(Typed<BigInteger?> declared = default)
     {
         var anchor = activeAnchor!;
         foreach(var (type, index) in anchorIndex)
         {
+            if(declared[type] is not null)
+            {
+                // Already sized
+                continue;
+            }
             if(!anchor.Memory.Resize(new(anchor, type, index)))
             {
                 throw new InvalidOperationException("Block does not fit in memory.");

@@ -423,24 +423,24 @@ partial class RelicAssembler
         switch(primitiveType)
         {
             case PrimitiveType.Integer when TryParseInteger(span, out var integer, NumberStyles.AllowLeadingSign):
-                anchor.IntegerBlock.Write(index++, integer);
+                anchor.IntegerBlock.Write(anchor.IntegerBlock.GetPhysicalIndex(index++), integer);
                 return OperandSource.SingleImmediate;
             case PrimitiveType.Modular when TryParseModular(span, out var integer, ref modular):
                 Program.Memory.RegisterModulus(modular.GetValueOrDefault().Size);
-                anchor.ModularBlock.Write(index++, integer);
+                anchor.ModularBlock.Write(anchor.ModularBlock.GetPhysicalIndex(index++), integer);
                 return OperandSource.SingleImmediate;
             case PrimitiveType.Fractional when TryParseFractional(span, out var fractional):
-                anchor.FractionalBlock.Write(index++, fractional);
+                anchor.FractionalBlock.Write(anchor.FractionalBlock.GetPhysicalIndex(index++), fractional);
                 return OperandSource.SingleImmediate;
             case PrimitiveType.Symbolic when TryParseCharacter(span, out var rune):
-                anchor.SymbolicBlock.Write(index++, SymbolCache.Runes[rune]);
+                anchor.SymbolicBlock.Write(anchor.SymbolicBlock.GetPhysicalIndex(index++), SymbolCache.Runes[rune]);
                 return OperandSource.SingleImmediate;
             case PrimitiveType.Symbolic when TryUnescape(span, '"', out var text):
                 int count = 0;
                 foreach(var character in text.EnumerateRunes())
                 {
                     // Constant rune symbol
-                    anchor.SymbolicBlock.Write(index++, SymbolCache.Runes[character]);
+                    anchor.SymbolicBlock.Write(anchor.SymbolicBlock.GetPhysicalIndex(index++), SymbolCache.Runes[character]);
                     count++;
                 }
                 return new(count);
