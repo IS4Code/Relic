@@ -171,8 +171,8 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
             {
                 continue;
             }
-            // Grow at the end
-            var sign = stack[type].Extent.Sign < 0 ? -1 : 1;
+            // Stack top is in the extent's direction
+            var sign = stack[type].Extent.Sign > 0 ? 1 : -1;
             if(Memory.ResizeBy(new(stack, type, sign * count)))
             {
                 pushed[type] = count;
@@ -184,7 +184,11 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         for(int i = 0; i < values.Length; i++)
         {
             var type = values[i].PrimitiveType;
-            if(pushed[type].IsZero || Memory.Resolve(new LogicalAddress(target, type, -1 - positions[type]++)) is not { } slot)
+            var position = positions[type]++;
+            var block = stack[type];
+            // First argument is at the stack top
+            var index = block.Extent.Sign < 0 ? position : block.Length - 1 - position;
+            if(pushed[type].IsZero || Memory.Resolve(new LogicalAddress(stack, type, index)) is not { } slot)
             {
                 continue;
             }
