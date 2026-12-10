@@ -479,7 +479,7 @@ partial class RelicAssembler
                 Program.Memory.RegisterModulus(modular.GetValueOrDefault().Size);
                 anchor.ModularBlock.Write(anchor.ModularBlock.GetPhysicalIndex(index++), integer);
                 return OperandSource.SingleImmediate;
-            case PrimitiveType.Fractional when TryParseFractional(span, out var fractional):
+            case PrimitiveType.Fractional when Fractional.TryParse(span, out var fractional):
                 anchor.FractionalBlock.Write(anchor.FractionalBlock.GetPhysicalIndex(index++), fractional);
                 return OperandSource.SingleImmediate;
             case PrimitiveType.Symbolic when TryParseCharacter(span, out var rune):
@@ -626,23 +626,6 @@ partial class RelicAssembler
             }
         }
         value = builder.ToString();
-        return true;
-    }
-
-    private static bool TryParseFractional(ReadOnlySpan<char> span, out Fractional value)
-    {
-        if(!span.StartsWith("0.", StringComparison.Ordinal))
-        {
-            value = default;
-            return false;
-        }
-        span = span.Slice(2);
-        if(!TryParseInteger(span, out var numerator))
-        {
-            value = default;
-            return false;
-        }
-        value = new((ulong)((numerator << 64) / BigInteger.Pow(10, span.Length)));
         return true;
     }
 

@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Numerics;
 using System.Text;
@@ -28,11 +29,26 @@ public class Program
 
     private void Print(ReadOnlySpan<LogicalAddress> arguments, Executor executor)
     {
+        var memory = executor.Memory;
         foreach(var argument in arguments)
         {
-            if(argument.PrimitiveType == PrimitiveType.Symbolic)
+            switch(argument.PrimitiveType)
             {
-                Output.Write(ReadString(executor.Memory, argument));
+                case PrimitiveType.Symbolic:
+                    Output.Write(ReadString(memory, argument));
+                    break;
+                case PrimitiveType.Integer or PrimitiveType.Modular:
+                    if(memory.Read<BigInteger>(argument) is { } number)
+                    {
+                        Output.Write(number.ToString(CultureInfo.InvariantCulture));
+                    }
+                    break;
+                case PrimitiveType.Fractional:
+                    if(memory.Read<Fractional>(argument) is { } fraction)
+                    {
+                        Output.Write(fraction.ToString(null, CultureInfo.InvariantCulture));
+                    }
+                    break;
             }
         }
     }

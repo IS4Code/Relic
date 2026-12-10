@@ -1,9 +1,11 @@
 ﻿using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Numerics;
 
 namespace RelicEngine;
 
-public readonly struct Fractional : IEquatable<Fractional>, IComparable<Fractional>
+public readonly struct Fractional : IEquatable<Fractional>, IComparable<Fractional>, IFormattable, ISpanParsable<Fractional>
 {
     public ulong Value { get; }
 
@@ -181,5 +183,61 @@ public readonly struct Fractional : IEquatable<Fractional>, IComparable<Fraction
     public override int GetHashCode()
     {
         return Value.GetHashCode();
+    }
+
+    public override string ToString()
+    {
+        var value = new BigInteger(Value);
+        var power = BigInteger.One;
+        for(int digits = 1; ; digits++)
+        {
+            power *= 10;
+            var scaled = value * power;
+            var decimals = (scaled + UInt64.MaxValue) >> 64;
+            if((decimals << 64) < scaled + power)
+            {
+                return "0." + decimals.ToString(CultureInfo.InvariantCulture).PadLeft(digits, '0');
+            }
+        }
+    }
+
+    public string ToString(string? format, IFormatProvider? formatProvider)
+    {
+        return ToString();
+    }
+
+    public static bool TryParse(ReadOnlySpan<char> s, out Fractional result)
+    {
+        if(
+            !s.StartsWith("0.", StringComparison.Ordinal) ||
+            !BigInteger.TryParse(s = s.Slice(2), NumberStyles.None, CultureInfo.InvariantCulture, out var numerator)
+        )
+        {
+            result = default;
+            return false;
+        }
+        result = new((ulong)((numerator << 64) / BigInteger.Pow(10, s.Length)));
+        return true;
+    }
+
+    public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider? provider, out Fractional result)
+    {
+        return TryParse(s, out result);
+    }
+
+    public static bool TryParse([NotNullWhen(true)] string? s, IFormatProvider? provider, out Fractional result)
+    {
+        return TryParse(s.AsSpan(), out result);
+    }
+
+    public static Fractional Parse(ReadOnlySpan<char> s, IFormatProvider? provider = null)
+    {
+        return TryParse(s, out var result) ? result : throw new FormatException($"'{s}' is not a valid fractional.");
+    }
+
+    public static Fractional Parse(string s, IFormatProvider? provider = null)
+    {
+        ArgumentNullException.ThrowIfNull(s);
+        return Parse(s.AsSpan(), provider);
     }
 }
