@@ -49,7 +49,6 @@ public sealed class OpCodeInfo
 
     static readonly OpCodeOperandInfo integer = new(PrimitiveType.Integer);
     static readonly OpCodeOperandInfo modular = new(anyModular);
-    static readonly OpCodeOperandInfo integral = new(anyModular, null, PrimitiveType.Integer);
     static readonly OpCodeOperandInfo numeric = new(anyModular, null, PrimitiveType.Integer, PrimitiveType.Fractional);
     static readonly OpCodeOperandInfo fractional = new(PrimitiveType.Fractional);
     static readonly OpCodeOperandInfo symbolic = new(PrimitiveType.Symbolic);
@@ -61,17 +60,15 @@ public sealed class OpCodeInfo
     // Target first
     static readonly OpCodeInfo[] call = { new([symbolic], false), new([symbolic, any], true) };
     static readonly OpCodeInfo[] block = { new([symbolic, integer], false), new([symbolic, integer, any], true) };
-    static readonly OpCodeInfo integersToModular = Converting(3, true, modular, integer);
-    static readonly OpCodeInfo modularsToInteger = Converting(3, true, integer, modular);
+    static readonly OpCodeInfo[] toModular = [Converting(3, true, modular, integer), Converting(3, true, modular, fractional), new([modular, numeric, numeric], true, -3)];
+    static readonly OpCodeInfo[] toInteger = [Converting(3, true, integer, modular), Converting(3, true, integer, fractional), new([integer, numeric, numeric], true, -3)];
+    static readonly OpCodeInfo[] toFractional = [Converting(3, true, fractional, integer, -2), Converting(3, true, fractional, modular, -2), new([fractional, numeric, numeric], true, -3)];
     static readonly OpCodeInfo integerToModular = Converting(2, false, modular, integer);
     static readonly OpCodeInfo modularToInteger = Converting(2, false, integer, modular);
-    // Mixed integer and modular inputs
-    static readonly OpCodeInfo mixedToModular = new([modular, integral, integral], true, -2);
-    static readonly OpCodeInfo mixedToInteger = new([integer, integral, integral], true, -2);
-    static readonly OpCodeInfo[] addition = [.. Uniform(3, true, integer, modular, fractional), integersToModular, modularsToInteger, mixedToModular, mixedToInteger];
-    static readonly OpCodeInfo[] multiplication = [.. Uniform(3, true, integer, modular, fractional), new([fractional, integer, fractional], false), new([fractional, fractional, integer], false), integersToModular, modularsToInteger, mixedToModular, mixedToInteger];
-    static readonly OpCodeInfo[] division = [.. Uniform(3, true, integer), modularsToInteger, mixedToInteger];
-    static readonly OpCodeInfo[] extremum = [.. Uniform(3, true, integer, fractional), modularsToInteger, mixedToInteger];
+    static readonly OpCodeInfo[] addition = [.. Uniform(3, true, integer, modular, fractional), .. toModular, .. toInteger, .. toFractional];
+    static readonly OpCodeInfo[] multiplication = [.. Uniform(3, true, integer, modular, fractional), new([fractional, integer, fractional], false), new([fractional, fractional, integer], false), .. toModular, .. toInteger, .. toFractional];
+    static readonly OpCodeInfo[] division = [.. Uniform(3, true, integer, fractional), .. toInteger, .. toFractional];
+    static readonly OpCodeInfo[] extremum = [.. Uniform(3, true, integer, fractional), .. toInteger, .. toFractional];
     static readonly OpCodeInfo[] unary = [.. Uniform(2, false, integer, modular), integerToModular, modularToInteger];
     static readonly OpCodeInfo[] negation = [.. Uniform(2, false, integer, modular, fractional), integerToModular, modularToInteger];
     static readonly OpCodeInfo[] absolute = [.. Uniform(2, false, integer), modularToInteger];
@@ -117,7 +114,7 @@ public sealed class OpCodeInfo
         return results;
     }
 
-    private static OpCodeInfo Converting(int count, bool variadic, OpCodeOperandInfo destination, OpCodeOperandInfo source)
+    private static OpCodeInfo Converting(int count, bool variadic, OpCodeOperandInfo destination, OpCodeOperandInfo source, int priority = -1)
     {
         var operands = new OpCodeOperandInfo[count];
         operands[0] = destination;
@@ -125,7 +122,7 @@ public sealed class OpCodeInfo
         {
             operands[i] = source;
         }
-        return new(operands, variadic, -1);
+        return new(operands, variadic, priority);
     }
 
     private static OpCodeInfo[] Relational(params OpCodeOperandInfo[] types)

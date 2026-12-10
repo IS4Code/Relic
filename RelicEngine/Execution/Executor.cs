@@ -199,9 +199,9 @@ public abstract class Executor(LogicalMemory memory)
         }
         var destination = operands[0];
         var type = destination.PrimitiveType;
-        if(type == PrimitiveType.Fractional)
+        if(type == PrimitiveType.Fractional || HasFractional(operands[1..]))
         {
-            FractionalBinary(opcode, operands);
+            MixedBinary(opcode, operands);
             return;
         }
         if(ReadNumber(destination, type) is not { } value)
@@ -226,55 +226,91 @@ public abstract class Executor(LogicalMemory memory)
         WriteNumber(destination, value);
     }
 
-    private void FractionalBinary(OpCode opcode, ReadOnlySpan<LogicalAddress> operands)
+    private static bool HasFractional(ReadOnlySpan<LogicalAddress> operands)
+    {
+        foreach(var operand in operands)
+        {
+            if(operand.PrimitiveType == PrimitiveType.Fractional)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void MixedBinary(OpCode opcode, ReadOnlySpan<LogicalAddress> operands)
     {
         var destination = operands[0];
-        if(Memory.Read<Fractional>(destination) is not { } value)
+        if(ReadMixed(destination, destination) is not { } value)
         {
             return;
         }
-        if(ApplyFractional(opcode, operands[1], operands[2]) is { } initial)
+        if(ReadMixed(operands[1], destination) is { } argument && ApplyMixed(opcode, destination, argument, operands[2]) is { } initial)
         {
             value = initial;
         }
         foreach(var operand in operands[3..])
         {
-            if(ApplyFractional(opcode, value, operand) is { } result)
+            if(ApplyMixed(opcode, destination, value, operand) is { } result)
             {
                 value = result;
             }
         }
-        WriteFractional(destination, value);
+        if(destination.PrimitiveType == PrimitiveType.Fractional)
+        {
+            WriteFractional(destination, value.Fraction);
+        }
+        else
+        {
+            WriteNumber(destination, value.Truncate());
+        }
     }
 
-    private Fractional? ApplyFractional(OpCode opcode, LogicalAddress a, LogicalAddress b)
+    private Real? ReadMixed(LogicalAddress address, LogicalAddress destination)
     {
-        if(a.PrimitiveType == PrimitiveType.Integer)
+        if(address.PrimitiveType == PrimitiveType.Fractional)
         {
-            // Integer multiple, commutative
-            (a, b) = (b, a);
+            return ReadFractional(address);
         }
-        return ReadFractional(a) is { } value ? ApplyFractional(opcode, value, b) : null;
+        return ReadNumber(address, destination.PrimitiveType == PrimitiveType.Modular ? PrimitiveType.Modular : PrimitiveType.Integer);
     }
 
-    private Fractional? ApplyFractional(OpCode opcode, Fractional a, LogicalAddress operand)
+    private Real? ApplyMixed(OpCode opcode, LogicalAddress destination, Real a, LogicalAddress operand)
     {
-        if(operand.PrimitiveType == PrimitiveType.Integer)
+        if(ReadFractional(operand) is { } fraction)
         {
-            return opcode == OpCode.Mul && Memory.Read<BigInteger>(operand) is { } n ? a * n : null;
+            return opcode switch {
+                OpCode.Add => a + fraction,
+                OpCode.Sub => a - fraction,
+                OpCode.Mul when destination.PrimitiveType == PrimitiveType.Modular => ScaleModular(a, fraction, destination.Type.Size),
+                OpCode.Mul => a * fraction,
+                OpCode.Div when !fraction.IsZero => a / fraction,
+                OpCode.Mod when !fraction.IsZero => a % fraction,
+                OpCode.Min => Real.Min(a, fraction),
+                OpCode.Max => Real.Max(a, fraction),
+                _ => null
+            };
         }
-        if(ReadFractional(operand) is not { } b)
+        if(ReadMixed(operand, destination) is not { Whole: var number })
         {
             return null;
         }
         return opcode switch {
-            OpCode.Add => a + b,
-            OpCode.Sub => a - b,
-            OpCode.Mul => a * b,
-            OpCode.Min => Fractional.Min(a, b),
-            OpCode.Max => Fractional.Max(a, b),
+            OpCode.Add => a + number,
+            OpCode.Sub => a - number,
+            OpCode.Mul => a * number,
+            OpCode.Div when !number.IsZero => a / number,
+            OpCode.Mod when !number.IsZero => a % number,
+            OpCode.Min => Real.Min(a, number),
+            OpCode.Max => Real.Max(a, number),
             _ => null
         };
+    }
+
+    private static Real ScaleModular(Real value, Fractional factor, BigInteger modulus)
+    {
+        var remainder = value.Whole.PositiveModulo(modulus);
+        return new Real(remainder, value.Fraction) * factor + (value.Whole - remainder);
     }
 
     protected virtual void Unary(OpCode opcode, ReadOnlySpan<LogicalAddress> operands)
