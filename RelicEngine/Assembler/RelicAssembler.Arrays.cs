@@ -116,7 +116,7 @@ partial class RelicAssembler
 
     private BindingDefinition? FindUntypedBinding(ReadOnlyMemory<char> operandText)
     {
-        if(identifierRegex.IsMatch(operandText.Span) && FindBinding(bindingsNameTable.Add(operandText)) is { Operand: null, Address: null } untyped)
+        if(identifierRegex.IsMatch(operandText.Span) && FindBinding(bindingsNameTable.Add(operandText)) is { Operand: null, Address: null, Indexed: null } untyped)
         {
             return untyped;
         }

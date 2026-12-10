@@ -302,11 +302,15 @@ partial class RelicAssembler
         return found is PrimitiveType.Modular ? null : found;
     }
 
-    private static OperandDefinition CheckBindingType(ReadOnlyMemory<char> name, BindingDefinition binding, OperandType? type)
+    private static (OperandType? Type, OperandSource Source) CheckBindingType(ReadOnlyMemory<char> name, BindingDefinition binding, OperandType? type)
     {
         if(binding.Address is not null)
         {
             throw new ArgumentException($"'{name}' is an address and must be indexed.", nameof(name));
+        }
+        if(binding.Indexed is { } indexed)
+        {
+            return (type ?? indexed.InferredType, indexed.Source);
         }
         if(binding.Operand is not { } operand)
         {
@@ -316,7 +320,7 @@ partial class RelicAssembler
         {
             throw new ArgumentException($"'{name}' is bound to {FormatType(operand.Type)}, not {FormatType(expected)}.", nameof(name));
         }
-        return operand;
+        return (operand.Type, operand.Source);
     }
 
     private static string FormatType(OperandType type)

@@ -113,6 +113,10 @@ partial class RelicAssembler
 
     private BindingDefinition OperandToBinding(ReadOnlyMemory<char> operandText, ReadOnlyMemory<char> typeText)
     {
+        if(typeText.IsEmpty && ToIndexedBinding(operandText.Trim()) is { } indexed)
+        {
+            return indexed;
+        }
         OperandDefinition? operand = null;
         var anchor = ParseIntoDefinition(() => {
             if(typeText.IsEmpty && IsUntyped(operandText.Trim()))
@@ -126,6 +130,30 @@ partial class RelicAssembler
             }
         });
         return new(operand, anchor);
+    }
+
+    private BindingDefinition? ToIndexedBinding(ReadOnlyMemory<char> operandText)
+    {
+        if(identifierRegex.IsMatch(operandText.Span))
+        {
+            // Alias stays untyped
+            return FindBinding(bindingsNameTable.Add(operandText)) is { Indexed: not null } alias ? alias : null;
+        }
+        if(indexingOperand.Match(operandText) is not { Success: true } match)
+        {
+            return null;
+        }
+        var (declared, inferred) = GetIndexedType(operandText.Slice(match.Groups["anchor"].ValueSpan));
+        if(declared is not null)
+        {
+            return null;
+        }
+        // Type left to each use
+        OperandSource? source = default;
+        var anchor = ParseIntoDefinition(() => {
+            source = ParseIndex(operandText, match, null);
+        });
+        return new(null, anchor, Indexed: new(source!, inferred));
     }
 
     private BindingDefinition AddressToBinding(ReadOnlyMemory<char> operandText, OperandType? suffix)
@@ -143,6 +171,8 @@ partial class RelicAssembler
                         throw new ArgumentException($"'{operandText}' is bound to {FormatType(operand.Type)}, not {FormatType(expected)}.", nameof(operandText));
                     }
                     return new(null, binding.Data, new(bound, operand.Type, null));
+                case { Indexed: { } indexed } binding when indexed.Source.TryGetIndex(out var bound):
+                    return new(null, binding.Data, new(bound, suffix, suffix is null ? indexed.InferredType : null));
             }
             throw new ArgumentException($"'{operandText}' is not bound to an indexed operand and has no address.", nameof(operandText));
         }
@@ -284,14 +314,14 @@ partial class RelicAssembler
         var anchor = activeAnchor!;
         if(FindBinding(key) is { } definition)
         {
-            var operand = CheckBindingType(name, definition, type);
+            var (_, source) = CheckBindingType(name, definition, type);
             if(type is { PrimitiveType: PrimitiveType.Modular, Size: { IsZero: false } modulus })
             {
                 // Pre-existing binding needs registering
                 Program.Memory.RegisterModulus(modulus);
             }
             AppendDefinition(definition);
-            return operand.Source;
+            return source;
         }
         var slotType = type;
         if(slotType is { PrimitiveType: PrimitiveType.Modular, Size: { IsZero: false } slotModulus })
@@ -348,7 +378,11 @@ partial class RelicAssembler
     }
 
     [StructLayout(LayoutKind.Auto)]
-    readonly record struct BindingDefinition(OperandDefinition? Operand, Anchor Data, AddressDefinition? Address = null);
+    readonly record struct BindingDefinition(OperandDefinition? Operand, Anchor Data, AddressDefinition? Address = null, IndexedDefinition? Indexed = null);
 
+    [StructLayout(LayoutKind.Auto)]
     readonly record struct AddressDefinition(OperandIndex Index, OperandType? Type, OperandType? InferredType);
+
+    [StructLayout(LayoutKind.Auto)]
+    readonly record struct IndexedDefinition(OperandSource Source, OperandType? InferredType);
 }
