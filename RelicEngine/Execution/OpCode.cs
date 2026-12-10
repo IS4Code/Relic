@@ -39,7 +39,9 @@ public enum OpCode
     ReDim,
     ReDimAdd,
     ReDimSub,
-    GetDim
+    GetDim,
+
+    Lea
 }
 
 public sealed class OpCodeInfo
@@ -55,6 +57,7 @@ public sealed class OpCodeInfo
     static readonly OpCodeOperandInfo booleanResult = new(boolean);
     static readonly OpCodeOperandInfo any = new(null);
     static readonly OpCodeOperandInfo anchor = new(null, PrimitiveType.Symbolic);
+    static readonly OpCodeOperandInfo address = new(null) { DefaultType = PrimitiveType.Symbolic };
 
     static readonly OpCodeInfo[] none = { new([], false) };
     // Target first
@@ -82,6 +85,8 @@ public sealed class OpCodeInfo
     // Target is symbol, extent is integer
     static readonly OpCodeInfo[] redim = { new([anchor, integer], false) };
     static readonly OpCodeInfo[] getDim = { new([integer, anchor], false) };
+
+    static readonly OpCodeInfo[] lea = { new([symbolic, integer, address], false) };
 
     readonly OpCodeOperandInfo[] operands;
 
@@ -156,6 +161,7 @@ public sealed class OpCodeInfo
             OpCode.Swap => swap,
             OpCode.ReDim or OpCode.ReDimAdd or OpCode.ReDimSub => redim,
             OpCode.GetDim => getDim,
+            OpCode.Lea => lea,
             _ => Array.Empty<OpCodeInfo>()
         }).AsSpan();
     }
@@ -199,16 +205,18 @@ public sealed class OpCodeInfo
         var operands = types[start..];
         bool reflexive = (flags & InstructionFlags.Reflexive) != 0;
         OperandType?[]? agreed = null;
+        OperandType?[]? agreedDefaults = null;
         int priority = 0;
         foreach(var info in Get(opCode))
         {
-            if((agreed is not null && info.Priority < priority) || !info.TryMatch(operands, reflexive, out var candidates))
+            if((agreed is not null && info.Priority < priority) || !info.TryMatch(operands, reflexive, out var candidates, out var defaults))
             {
                 continue;
             }
             if(agreed is null || info.Priority > priority)
             {
                 agreed = candidates;
+                agreedDefaults = defaults;
                 priority = info.Priority;
                 continue;
             }
@@ -218,6 +226,10 @@ public sealed class OpCodeInfo
                 {
                     agreed[i] = null;
                 }
+                if(!Equals(agreedDefaults![i], defaults[i]))
+                {
+                    agreedDefaults[i] = null;
+                }
             }
         }
         if(agreed is null)
@@ -226,7 +238,8 @@ public sealed class OpCodeInfo
         }
         for(int i = 0; i < operands.Length; i++)
         {
-            operands[i] ??= agreed[i];
+            // Default only if nothing is implied
+            operands[i] ??= agreed[i] ?? agreedDefaults![i];
         }
         return true;
     }
@@ -334,19 +347,29 @@ public sealed class OpCodeInfo
         return true;
     }
 
-    private bool TryMatch(ReadOnlySpan<OperandType?> types, bool reflexive, out OperandType?[] candidates)
+    private bool TryMatch(ReadOnlySpan<OperandType?> types, bool reflexive, out OperandType?[] candidates, out OperandType?[] defaults)
     {
         candidates = new OperandType?[types.Length];
+        defaults = new OperandType?[types.Length];
         if(!Matches(types, reflexive, out var modulus))
         {
             return false;
         }
         int count = reflexive ? types.Length + 1 : types.Length;
         var conflicting = new bool[types.Length];
+        var defaulted = new bool[types.Length];
         for(int slot = 0; slot < count; slot++)
         {
             int operand = reflexive && slot > 0 ? slot - 1 : slot;
-            if(types[operand] is not null || conflicting[operand])
+            if(types[operand] is not null)
+            {
+                continue;
+            }
+            // Every slot of the operand must have the same default
+            var fallback = this[slot].DefaultType;
+            defaults[operand] = defaulted[operand] && !Equals(defaults[operand], fallback) ? null : fallback;
+            defaulted[operand] = true;
+            if(conflicting[operand])
             {
                 continue;
             }
@@ -379,6 +402,7 @@ public sealed class OpCodeOperandInfo(OperandType? validType, PrimitiveType? ove
     public PrimitiveType? OverrideType => overrideType;
     public OperandType? ValidType => validType;
     public ReadOnlySpan<PrimitiveType> AlternativeTypes => alternativeTypes;
+    public OperandType? DefaultType { get; init; }
 
     public bool IsAlternative(PrimitiveType type)
     {

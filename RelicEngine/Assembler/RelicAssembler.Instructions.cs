@@ -54,6 +54,7 @@ partial class RelicAssembler
         { $@"{op}=-{ws}", OpCode.Neg, true },
         { $@"{op}=\^{ws}", OpCode.Inv, true },
         { $@"{op}={op}", OpCode.Copy },
+        { $@"{ws}&{op}\[{op}\]{ws}={ws}&{op}", OpCode.Lea },
         { $@"({op}(,{op})*=)?(?<target>{op})\(({op}(,{op})*|{ws})\){ws}", OpCode.Call },
         { $@"{ws}\#{op}={op}", OpCode.ReDim },
         { $@"{ws}\#{op}\+={op}", OpCode.ReDimAdd },
@@ -340,7 +341,7 @@ partial class RelicAssembler
     }
 
     // lang=regex
-    const string expr = @"([^][+*]|(?(open)[+*]|(?!))|(?<open>\[)|(?<-open>\]))+(?(open)(?!))";
+    const string expr = @"([^][+*]|(?(open)[+*]|/\*[^*]*\*+([^/*][^*]*\*+)*/)|(?<open>\[)|(?<-open>\]))+(?(open)(?!))";
 
     // lang=regex
     const string factor = @"(?<factor>(?>([^][+*/\s]|/(?!\*)|(?<open>\[))([^][+*/]|/(?!\*)|(?(open)[+*/]|(?!))|(?<open>\[)|(?<-open>\]))*(?(open)(?!))))";
@@ -348,7 +349,7 @@ partial class RelicAssembler
     // lang=regex
     const string term = $@"(?<term>{factor}({ws}\*{ws}{factor})*)";
 
-    static readonly Regex indexingOperand = new($@"^(?<anchor>{expr}){ws}\[{ws}({term}({ws}\+{ws}{term})*)?{ws}\]$", regexOptions);
+    static readonly Regex indexingOperand = new($@"^(?<anchor>{expr})(?<![\s/]){ws}\[{ws}({term}({ws}\+{ws}{term})*)?{ws}\]$", regexOptions);
     private OperandSource ParseOperandSource(ReadOnlyMemory<char> operand, OperandType type)
     {
         operand = operand.Trim();

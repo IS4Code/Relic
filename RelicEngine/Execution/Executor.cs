@@ -39,6 +39,9 @@ public abstract class Executor(LogicalMemory memory)
             case OpCode.GetDim:
                 GetDim(operands);
                 break;
+            case OpCode.Lea:
+                Lea(operands);
+                break;
         }
     }
 
@@ -160,6 +163,25 @@ public abstract class Executor(LogicalMemory memory)
             return;
         }
         WriteNumber(destination, anchor.Extent[target.PrimitiveType]);
+    }
+
+    protected virtual void Lea(ReadOnlySpan<LogicalAddress> operands)
+    {
+        if(operands.Length < 3)
+        {
+            return;
+        }
+        var (anchorDestination, indexDestination, source) = (operands[0], operands[1], operands[2]);
+        if(source.Anchor is not { } anchor || anchorDestination.PrimitiveType != PrimitiveType.Symbolic || !IsInteger(indexDestination.PrimitiveType))
+        {
+            return;
+        }
+        // No need to resolve source
+        if(Memory.Resolve<Symbol>(anchorDestination) is { } target)
+        {
+            target.Value = new(anchor);
+        }
+        WriteNumber(indexDestination, source.Index);
     }
 
     protected virtual void ReDim(OpCode opcode, ReadOnlySpan<LogicalAddress> operands)
