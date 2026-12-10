@@ -2,7 +2,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Text;
 using RelicEngine.Assembler;
 using RelicEngine.Execution;
@@ -18,64 +17,59 @@ public static class SymbolCache
     public sealed class Table<T> where T : notnull
     {
         readonly ConditionalWeakTable<object, Box> boxes = new();
-        readonly ConcurrentDictionary<T, GCHandle> cache;
+        readonly ConcurrentDictionary<T, WeakReference<object>> cache;
 
         readonly Func<T, object> factory;
-        readonly Func<T, GCHandle> cacheAdd;
-        readonly Func<T, GCHandle, GCHandle> cacheUpdate;
 
         internal Table(Func<T, object> factory, IEqualityComparer<T>? comparer = null)
         {
             this.factory = factory;
             cache = new(comparer);
-
-            cacheAdd = value => {
-                // Not boxed before
-                object instance = this.factory(value);
-                createdInstance = instance;
-                boxes.Add(instance, new(value, cache));
-                var handle = GCHandle.Alloc(instance, GCHandleType.WeakTrackResurrection);
-                return handle;
-            };
-
-            cacheUpdate = (value, previousHandle) => {
-                if(previousHandle.Target is { } instance)
-                {
-                    // Live object
-                    createdInstance = instance;
-                    return previousHandle;
-                }
-                // Allocated to an object that is now dead
-                previousHandle.Free();
-                return cacheAdd(value);
-            };
         }
 
-        [ThreadStatic]
-        static object? createdInstance;
+        private object Create(T value, out WeakReference<object> reference)
+        {
+            var instance = factory(value);
+            reference = new(instance);
+            boxes.TryAdd(instance, new(value, reference, cache));
+            return instance;
+        }
 
         public Symbol this[T value] {
             get {
-                createdInstance = null;
-                cache.AddOrUpdate(value, cacheAdd, cacheUpdate);
-                try
+                while(true)
                 {
-                    return new(createdInstance);
-                }
-                finally
-                {
-                    createdInstance = null;
+                    if(cache.TryGetValue(value, out var reference))
+                    {
+                        if(reference.TryGetTarget(out var instance))
+                        {
+                            return new(instance);
+                        }
+                        // Dead, replace
+                        var replacement = Create(value, out var replacementReference);
+                        if(cache.TryUpdate(value, replacementReference, reference))
+                        {
+                            return new(replacement);
+                        }
+                        continue;
+                    }
+                    var created = Create(value, out var createdReference);
+                    if(cache.TryAdd(value, createdReference))
+                    {
+                        return new(created);
+                    }
                 }
             }
         }
 
-        sealed class Box(T value, ConcurrentDictionary<T, GCHandle> cache)
+        sealed class Box(T value, WeakReference<object> reference, ConcurrentDictionary<T, WeakReference<object>> cache)
         {
             ~Box()
             {
-                if(cache.TryRemove(value, out var handle))
+                if(!reference.TryGetTarget(out _))
                 {
-                    handle.Free();
+                    // Only this entry, if it was not replaced
+                    cache.TryRemove(new KeyValuePair<T, WeakReference<object>>(value, reference));
                 }
             }
         }
