@@ -14,10 +14,8 @@ partial class RelicAssembler
     readonly LogicalMemory definitionMemory = new();
 
     readonly Dictionary<string, BindingDefinition> bindings = new();
-    readonly Scope globalScope = new(null);
-    Scope? functionScope;
-
-    Scope CurrentScope => functionScope ?? globalScope;
+    readonly Dictionary<string, List<UnresolvedBinding>> unresolved = new();
+    string? scopeName;
 
     public RelicAssembler()
     {
@@ -27,54 +25,67 @@ partial class RelicAssembler
 
     private void EnterScope(string name)
     {
-        functionScope = new(name);
+        scopeName = name;
     }
 
     private void ExitScope()
     {
-        if(functionScope is not { } scope)
-        {
-            return;
-        }
-        functionScope = null;
-
-        // May be defined later globally
-        foreach(var (key, list) in scope.UnresolvedBindings)
-        {
-            if(globalScope.UnresolvedBindings.TryGetValue(key, out var globalList))
-            {
-                globalList.AddRange(list);
-            }
-            else
-            {
-                globalScope.UnresolvedBindings[key] = list;
-            }
-        }
+        scopeName = null;
     }
 
     private void BindDefinition(ReadOnlyMemory<char> name, BindingDefinition definition)
     {
         var key = bindingsNameTable.Add(name);
-        var scope = CurrentScope;
         // Stays accessible through scope namespace
-        var qualified = scope.Qualify(key);
+        var qualified = scopeName is null ? key : bindingsNameTable.Add($"{scopeName}.{key}");
         bindings[qualified] = definition;
-        FillUnresolved(scope, key, definition);
-        if(scope != globalScope)
+        FillUnresolved(qualified, definition);
+    }
+
+    private string[] GetCandidates(string key)
+    {
+        var candidates = new List<string>();
+        var name = scopeName.AsSpan();
+        while(!name.IsEmpty)
         {
-            FillUnresolved(globalScope, qualified, definition);
+            candidates.Add(bindingsNameTable.Add($"{name}.{key}"));
+            name = name.LastIndexOf('.') is var dotAt and >= 0 ? name.Slice(0, dotAt) : default;
+        }
+        candidates.Add(key);
+        return candidates.ToArray();
+    }
+
+    private void FillUnresolved(string key, BindingDefinition definition)
+    {
+        if(unresolved.TryGetValue(key, out var list))
+        {
+            foreach(var binding in list.ToArray())
+            {
+                TryFill(binding, Array.IndexOf(binding.Candidates, key), definition);
+            }
         }
     }
 
-    private static void FillUnresolved(Scope scope, string key, BindingDefinition definition)
+    private void TryFill(UnresolvedBinding binding, int candidate, BindingDefinition definition)
     {
-        if(scope.UnresolvedBindings.Remove(key, out var list))
+        var address = binding.Address;
+        if(!ResolveBinding(address, definition))
         {
-            foreach(var address in list)
+            // Later binding may still match
+            binding.Mismatch = $"'{binding.Candidates[candidate]}' is not exactly one {FormatType(address.Type)} value";
+            return;
+        }
+
+        for(int i = candidate; i < binding.Remaining; i++)
+        {
+            var name = binding.Candidates[i];
+            if(unresolved.TryGetValue(name, out var list) && list.Remove(binding) && list.Count == 0)
             {
-                ResolveBinding(key, address, definition);
+                unresolved.Remove(name);
             }
         }
+        binding.Remaining = candidate;
+        binding.Bound = true;
     }
 
     private void BindSymbol(ReadOnlyMemory<char> name, Symbol value)
@@ -213,16 +224,14 @@ partial class RelicAssembler
 
     private BindingDefinition? FindBinding(string key)
     {
-        var scopeName = (functionScope?.Name).AsSpan();
-        while(!scopeName.IsEmpty)
+        foreach(var candidate in GetCandidates(key))
         {
-            if(FindQualifiedBinding($"{scopeName}.{key}") is { } imported)
+            if(FindQualifiedBinding(candidate) is { } definition)
             {
-                return imported;
+                return definition;
             }
-            scopeName = scopeName.LastIndexOf('.') is var dotAt and >= 0 ? scopeName.Slice(0, dotAt) : default;
         }
-        return FindQualifiedBinding(key);
+        return null;
     }
 
     private BindingDefinition? FindQualifiedBinding(string key)
@@ -290,13 +299,16 @@ partial class RelicAssembler
             // Inferred type was not parsed
             Program.Memory.RegisterModulus(slotModulus);
         }
-        // May be defined later, restricted to a single value
-        var unresolved = CurrentScope.UnresolvedBindings;
-        if(!unresolved.TryGetValue(key, out var list))
+        // May be defined later under any candidate name, restricted to a single value
+        var binding = new UnresolvedBinding(new(anchor, slotType, anchorIndex[slotType]++), GetCandidates(key));
+        foreach(var candidate in binding.Candidates)
         {
-            unresolved[key] = list = new();
+            if(!unresolved.TryGetValue(candidate, out var list))
+            {
+                unresolved[candidate] = list = new();
+            }
+            list.Add(binding);
         }
-        list.Add(new(anchor, slotType, anchorIndex[slotType]++));
         return OperandSource.SingleImmediate;
     }
 
@@ -314,23 +326,25 @@ partial class RelicAssembler
         }
     }
 
-    private static void ResolveBinding(string key, LogicalAddress address, BindingDefinition definition)
+    private static bool ResolveBinding(LogicalAddress address, BindingDefinition definition)
     {
         var source = definition.Data;
         if(definition.Operand?.Type != address.Type || source.Length != Typed<BigInteger>.One(address.PrimitiveType, BigInteger.One))
         {
-            throw new ArgumentException($"'{key}' must be defined as exactly one {FormatType(address.Type)} value when used prior to definition.", nameof(definition));
+            return false;
         }
         var target = address.Anchor![address.PrimitiveType];
         Block.Copy(source[address.PrimitiveType], 0, target, target.GetPhysicalIndex(address.Index), 1);
+        return true;
     }
 
-    sealed class Scope(string? name)
+    sealed class UnresolvedBinding(LogicalAddress address, string[] candidates)
     {
-        public string? Name => name;
-        public Dictionary<string, List<LogicalAddress>> UnresolvedBindings { get; } = new();
-
-        public string Qualify(string key) => name is null ? key : $"{name}.{key}";
+        public LogicalAddress Address => address;
+        public string[] Candidates => candidates;
+        public int Remaining { get; set; } = candidates.Length;
+        public bool Bound { get; set; }
+        public string? Mismatch { get; set; }
     }
 
     [StructLayout(LayoutKind.Auto)]

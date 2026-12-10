@@ -1,5 +1,7 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using System.Text.RegularExpressions;
 using RelicEngine.Memory;
@@ -52,22 +54,26 @@ public partial class RelicAssembler
 
     public void Finish()
     {
-        var unresolved = globalScope.UnresolvedBindings;
-        foreach(var (key, list) in unresolved)
+        var undefined = new List<string>();
+        foreach(var binding in unresolved.Values.SelectMany(list => list).Distinct().ToList())
         {
-            if(Program.SymbolRegistry.TryGetValue(key, out var symbol))
+            // Registered since
+            for(int i = 0; i < binding.Remaining; i++)
             {
-                var definition = SymbolToBinding(symbol);
-                foreach(var address in list)
+                if(Program.SymbolRegistry.TryGetValue(binding.Candidates[i], out var symbol))
                 {
-                    ResolveBinding(key, address, definition);
+                    TryFill(binding, i, SymbolToBinding(symbol));
                 }
-                unresolved.Remove(key);
+            }
+            if(!binding.Bound)
+            {
+                var name = binding.Candidates[^1];
+                undefined.Add(binding.Mismatch is { } mismatch ? $"{name} ({mismatch})" : name);
             }
         }
-        if(unresolved.Count > 0)
+        if(undefined.Count > 0)
         {
-            throw new ArgumentException($"Undefined names: {String.Join(", ", unresolved.Keys)}.");
+            throw new ArgumentException($"Undefined names: {String.Join(", ", undefined.Distinct())}.");
         }
     }
 
