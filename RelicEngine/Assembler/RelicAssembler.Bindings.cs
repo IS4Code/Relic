@@ -74,17 +74,24 @@ partial class RelicAssembler
 
     private void BindOperand(ReadOnlyMemory<char> name, ReadOnlyMemory<char> operandText, ReadOnlyMemory<char> typeText)
     {
+        if(FindAddress(operandText.Trim()) is not null)
+        {
+            // Alias stays an address
+            BindAddress(name, operandText, typeText);
+            return;
+        }
         BindDefinition(name, OperandToBinding(operandText, typeText));
+    }
+
+    private void BindAddress(ReadOnlyMemory<char> name, ReadOnlyMemory<char> operandText, ReadOnlyMemory<char> typeText)
+    {
+        BindDefinition(name, AddressToBinding(operandText.Trim(), typeText.IsEmpty ? null : ParseTypeName(typeText)));
     }
 
     private BindingDefinition OperandToBinding(ReadOnlyMemory<char> operandText, ReadOnlyMemory<char> typeText)
     {
-        var anchor = new Anchor(definitionMemory);
-        var (originalAnchor, originalIndex) = (activeAnchor, anchorIndex);
-        (activeAnchor, anchorIndex) = (anchor, default);
         OperandDefinition? operand = null;
-        try
-        {
+        var anchor = ParseIntoDefinition(() => {
             if(typeText.IsEmpty && IsUntyped(operandText.Trim()))
             {
                 // Only inlinable into arrays
@@ -94,13 +101,86 @@ partial class RelicAssembler
             {
                 operand = ParseOperandDefinition(operandText, typeText);
             }
+        });
+        return new(operand, anchor);
+    }
+
+    private BindingDefinition AddressToBinding(ReadOnlyMemory<char> operandText, OperandType? suffix)
+    {
+        if(identifierRegex.IsMatch(operandText.Span))
+        {
+            switch(FindBinding(bindingsNameTable.Add(operandText)))
+            {
+                case { Address: { } address } binding:
+                    CheckAddressType(operandText, address, suffix);
+                    return binding with { Address = address with { Type = address.Type ?? suffix } };
+                case { Operand: { } operand } binding when operand.Source.TryGetIndex(out var bound):
+                    if(suffix is { } expected && expected != operand.Type)
+                    {
+                        throw new ArgumentException($"'{operandText}' is bound to {FormatType(operand.Type)}, not {FormatType(expected)}.", nameof(operandText));
+                    }
+                    return new(null, binding.Data, new(bound, operand.Type, null));
+            }
+            throw new ArgumentException($"'{operandText}' is not bound to an indexed operand and has no address.", nameof(operandText));
+        }
+        if(indexingOperand.Match(operandText) is not { Success: true } match)
+        {
+            throw new ArgumentException($"'{operandText}' is not an indexed operand and has no address.", nameof(operandText));
+        }
+        var (declared, inferred) = GetIndexedType(operandText.Slice(match.Groups["anchor"].ValueSpan));
+        if(suffix is { } suffixType && declared is { } declaredType && suffixType != declaredType)
+        {
+            throw new ArgumentException($"'{operandText}' addresses {FormatType(declaredType)}, not {FormatType(suffixType)}.", nameof(operandText));
+        }
+        OperandIndex index = default;
+        var anchor = ParseIntoDefinition(() => {
+            ParseIndex(operandText, match, suffix).TryGetIndex(out index);
+        });
+        return new(null, anchor, new(index, suffix ?? declared, suffix is null ? inferred : null));
+    }
+
+    private Anchor ParseIntoDefinition(Action parse)
+    {
+        var anchor = new Anchor(definitionMemory);
+        var (originalAnchor, originalIndex) = (activeAnchor, anchorIndex);
+        (activeAnchor, anchorIndex) = (anchor, default);
+        try
+        {
+            parse();
             FlushElements();
         }
         finally
         {
             (activeAnchor, anchorIndex) = (originalAnchor, originalIndex);
         }
-        return new(operand, anchor);
+        return anchor;
+    }
+
+    private BindingDefinition? FindAddress(ReadOnlyMemory<char> name)
+    {
+        if(identifierRegex.IsMatch(name.Span) && FindBinding(bindingsNameTable.Add(name)) is { Address: not null } binding)
+        {
+            return binding;
+        }
+        return null;
+    }
+
+    private (OperandType? Declared, OperandType? Inferred) GetIndexedType(ReadOnlyMemory<char> anchorText)
+    {
+        anchorText = anchorText.Trim();
+        if(FindAddress(anchorText)?.Address is { } address)
+        {
+            return (address.Type, address.InferredType);
+        }
+        return (null, InferIndexedType(anchorText));
+    }
+
+    private static void CheckAddressType(ReadOnlyMemory<char> name, AddressDefinition address, OperandType? type)
+    {
+        if(type is { } expected && address.Type is { } declared && declared != expected)
+        {
+            throw new ArgumentException($"'{name}' addresses {FormatType(declared)}, not {FormatType(expected)}.", nameof(name));
+        }
     }
 
     private BindingDefinition SymbolToBinding(Symbol value)
@@ -221,6 +301,7 @@ partial class RelicAssembler
     }
 
     [StructLayout(LayoutKind.Auto)]
-    /// <param name="Operand">The operand the binding stands for, or null if it is untyped (only inlinable into arrays).</param>
-    readonly record struct BindingDefinition(OperandDefinition? Operand, Anchor Data);
+    readonly record struct BindingDefinition(OperandDefinition? Operand, Anchor Data, AddressDefinition? Address = null);
+
+    readonly record struct AddressDefinition(OperandIndex Index, OperandType? Type, OperandType? InferredType);
 }

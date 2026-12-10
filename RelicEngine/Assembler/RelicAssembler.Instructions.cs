@@ -222,7 +222,13 @@ partial class RelicAssembler
         }
         if(indexingOperand.Match(operand) is { Success: true } match)
         {
-            return suffix ?? (overrideType is null ? InferIndexedType(operand.Slice(match.Groups["anchor"].ValueSpan)) : null);
+            var anchorText = operand.Slice(match.Groups["anchor"].ValueSpan).Trim();
+            if(FindAddress(anchorText)?.Address is { } address)
+            {
+                CheckAddressType(anchorText, address, overrideType is { } addressOverride ? new OperandType(addressOverride) : suffix);
+                return overrideType is null ? suffix ?? address.Type ?? address.InferredType : suffix;
+            }
+            return suffix ?? (overrideType is null ? InferIndexedType(anchorText) : null);
         }
         var valueType = overrideType is { } overridden ? new OperandType(overridden) : suffix;
         if(identifierRegex.IsMatch(operand.Span))
@@ -286,6 +292,10 @@ partial class RelicAssembler
 
     private static OperandDefinition CheckBindingType(ReadOnlyMemory<char> name, BindingDefinition binding, OperandType? type)
     {
+        if(binding.Address is not null)
+        {
+            throw new ArgumentException($"'{name}' is an address and must be indexed.", nameof(name));
+        }
         if(binding.Operand is not { } operand)
         {
             throw new ArgumentException($"'{name}' is untyped and can only be inlined into arrays.", nameof(name));
@@ -346,7 +356,26 @@ partial class RelicAssembler
         {
             return Constant(operand, type);
         }
-        var anchor = ParseIndexPart(operand.Slice(match.Groups["anchor"].ValueSpan), PrimitiveType.Symbolic);
+        return ParseIndex(operand, match, type);
+    }
+
+    private OperandSource ParseIndex(ReadOnlyMemory<char> operand, Match match, OperandType? type)
+    {
+        var anchorText = operand.Slice(match.Groups["anchor"].ValueSpan);
+        OperandSource anchor;
+        IndexSum index = default;
+        if(FindAddress(anchorText.Trim()) is { Address: { } address } binding)
+        {
+            // Append to the address's index
+            CheckAddressType(anchorText.Trim(), address, type);
+            AppendDefinition(binding);
+            anchor = address.Index.Anchor;
+            index = address.Index.Sum;
+        }
+        else
+        {
+            anchor = ParseIndexPart(anchorText, PrimitiveType.Symbolic);
+        }
         var factorCaptures = match.Groups["factor"].Captures;
         var terms = new List<IndexProduct>();
         var factors = new List<OperandSource>();
@@ -362,7 +391,7 @@ partial class RelicAssembler
             }
             terms.Add(new(CollectionsMarshal.AsSpan(factors)));
         }
-        return new(anchor, new IndexSum(terms));
+        return new(anchor, index.Concat(new IndexSum(terms)));
     }
 
     private OperandSource ParseIndexPart(ReadOnlyMemory<char> operand, OperandType type)

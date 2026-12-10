@@ -133,7 +133,7 @@ public partial class RelicAssembler
 
     static readonly Regex topRegex = new($@"^({ws}(?<func>\w+){ws}\(\){ws}|{ws}(?<array>\w+){ws}\[(?<sizes>[^\]]*)\]{ws}|{ws})$", regexOptions);
     static readonly Regex blockRegex = new($@"^{ws}(?<end>end{ws})?$", regexOptions);
-    static readonly Regex bindRegex = new($@"^{ws}(?<name>[^\W\d]\w*){ws}:={op}$", regexOptions);
+    static readonly Regex bindRegex = new($@"^{ws}(?<name>[^\W\d]\w*){ws}:=(?<address>{ws}&)?{op}$", regexOptions);
     private void Line(ReadOnlyMemory<char> line)
     {
         line = StripComments(line);
@@ -143,7 +143,15 @@ public partial class RelicAssembler
         }
         if(bindRegex.Match(line) is { Success: true } bindMatch)
         {
-            BindOperand(line.Slice(bindMatch.Groups["name"].ValueSpan), line.Slice(bindMatch.Groups["op"].ValueSpan), line.Slice(bindMatch.Groups["type"].ValueSpan));
+            var (name, operand, type) = (line.Slice(bindMatch.Groups["name"].ValueSpan), line.Slice(bindMatch.Groups["op"].ValueSpan), line.Slice(bindMatch.Groups["type"].ValueSpan));
+            if(bindMatch.Groups["address"].Success)
+            {
+                BindAddress(name, operand, type);
+            }
+            else
+            {
+                BindOperand(name, operand, type);
+            }
             return;
         }
         switch(mode)
