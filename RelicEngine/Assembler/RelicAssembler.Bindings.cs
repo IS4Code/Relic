@@ -213,10 +213,14 @@ partial class RelicAssembler
 
     private BindingDefinition? FindBinding(string key)
     {
-        if(functionScope != null && FindQualifiedBinding(functionScope.Qualify(key)) is { } imported)
+        var scopeName = (functionScope?.Name).AsSpan();
+        while(!scopeName.IsEmpty)
         {
-            // Scope namespace is imported
-            return imported;
+            if(FindQualifiedBinding($"{scopeName}.{key}") is { } imported)
+            {
+                return imported;
+            }
+            scopeName = scopeName.LastIndexOf('.') is var dotAt and >= 0 ? scopeName.Slice(0, dotAt) : default;
         }
         return FindQualifiedBinding(key);
     }
@@ -323,6 +327,7 @@ partial class RelicAssembler
 
     sealed class Scope(string? name)
     {
+        public string? Name => name;
         public Dictionary<string, List<LogicalAddress>> UnresolvedBindings { get; } = new();
 
         public string Qualify(string key) => name is null ? key : $"{name}.{key}";
