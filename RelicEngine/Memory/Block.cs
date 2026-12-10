@@ -64,6 +64,12 @@ public sealed class Block<TElement>(Anchor anchor) : Block(anchor) where TElemen
     public TElement Read(BigInteger index) => memory.Read(index);
     public void Write(BigInteger index, TElement value) => memory.Write(index, value);
 
+    public ReadOnlyMemory<TElement> GetMemory(BigInteger index, BigInteger count)
+    {
+        // Up to the page end
+        return memory.GetMemory(index, RunLength(count, memory.GetPageRemainder(index), Int32.MaxValue));
+    }
+
     protected override void CopyTo(BigInteger sourceIndex, Block destination, BigInteger destinationIndex, BigInteger count)
     {
         var target = (Block<TElement>)destination;

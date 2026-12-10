@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Numerics;
 
 namespace RelicEngine.Memory;
@@ -138,6 +139,19 @@ public class LogicalMemory
             distance += anchor.GetBlock(from).Length;
         }
         return distance.PositiveModulo(size[from.PrimitiveType]);
+    }
+
+    public IEnumerable<ReadOnlyMemory<TValue>> ReadRuns<TValue>(LogicalAddress start) where TValue : struct, IEquatable<TValue>
+    {
+        // At most once around memory
+        var remaining = size[start.PrimitiveType];
+        while(remaining.Sign > 0 && ResolveRun(start, 1, out var index, out var length) is { } block)
+        {
+            var run = ((Block<TValue>)block).GetMemory(index, BigInteger.Min(remaining, length));
+            yield return run;
+            start = start with { Index = start.Index + run.Length };
+            remaining -= run.Length;
+        }
     }
 
     private bool ForEachRun(LogicalAddress a, LogicalAddress b, BigInteger count, Action<PhysicalAddress, PhysicalAddress, BigInteger> action)

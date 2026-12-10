@@ -5,6 +5,7 @@ using System.IO;
 using System.Numerics;
 using System.Text;
 using RelicEngine.Execution;
+using RelicEngine.Library;
 using RelicEngine.Memory;
 
 namespace RelicEngine;
@@ -25,6 +26,7 @@ public class Program
             // Intrinsics
             SymbolRegistry[opCode.ToString().ToLowerInvariant()] = SymbolCache.OpCodes[opCode];
         }
+        Strings.Register(SymbolRegistry);
     }
 
     private void Print(ReadOnlySpan<LogicalAddress> arguments, int overload, Executor executor)
@@ -35,7 +37,7 @@ public class Program
             switch(argument.PrimitiveType)
             {
                 case PrimitiveType.Symbolic:
-                    Output.Write(ReadString(memory, argument));
+                    Output.Write(memory.ReadText(argument));
                     break;
                 case PrimitiveType.Integer or PrimitiveType.Modular:
                     if(memory.Read<BigInteger>(argument) is { } number)
@@ -51,24 +53,5 @@ public class Program
                     break;
             }
         }
-    }
-
-    private static string ReadString(LogicalMemory memory, LogicalAddress start)
-    {
-        var builder = new StringBuilder();
-        var size = memory.Size.Symbolic;
-        Span<char> buffer = stackalloc char[2];
-        for(BigInteger i = 0; i < size; i++)
-        {
-            if(memory.Read<Symbol>(start with { Index = start.Index + i }) is not { Value: Rune rune })
-            {
-                break;
-            }
-            if(rune.TryEncodeToUtf16(buffer, out var length))
-            {
-                builder.Append(buffer.Slice(0, length));
-            }
-        }
-        return builder.ToString();
     }
 }

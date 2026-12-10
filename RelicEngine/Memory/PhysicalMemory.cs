@@ -7,6 +7,7 @@ namespace RelicEngine.Memory;
 public class PhysicalMemory<TElement> where TElement : struct, IEquatable<TElement>
 {
     static readonly TElement defaultElement = default;
+    static readonly TElement[] defaultPage = new TElement[pageSize];
 
     readonly Dictionary<BigInteger, Page> pages = new();
 
@@ -70,6 +71,17 @@ public class PhysicalMemory<TElement> where TElement : struct, IEquatable<TEleme
         }
         return page.Slice(offset, length);
     }
+
+    public ReadOnlyMemory<TElement> GetMemory(BigInteger index, int length)
+    {
+        var pageId = PageIndex(index, out var offset);
+        if(!pages.TryGetValue(pageId, out var page))
+        {
+            return defaultPage.AsMemory(offset, length);
+        }
+        return page.AsMemory(offset, length);
+    }
+
     private BigInteger PageIndex(BigInteger index, out int pageIndex)
     {
         var pageId = BigInteger.DivRem(index, pageSizeBig, out var remainder);
@@ -89,5 +101,7 @@ public class PhysicalMemory<TElement> where TElement : struct, IEquatable<TEleme
         public ref TElement this[int index] => ref storage[index];
 
         public Span<TElement> Slice(int start, int length) => storage.AsSpan(start, length);
+
+        public ReadOnlyMemory<TElement> AsMemory(int start, int length) => storage.AsMemory(start, length);
     }
 }
