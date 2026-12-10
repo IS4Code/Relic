@@ -120,7 +120,7 @@ public abstract class Executor(LogicalMemory memory)
         switch(target.Value)
         {
             // Same as repetition
-            case OpCode.Copy:
+            case OpCode.Copy when rest[0].PrimitiveType == rest[1].PrimitiveType:
                 Memory.CopyBlock(rest[0], rest[1], count);
                 break;
             case OpCode.Swap:
@@ -394,8 +394,7 @@ public abstract class Executor(LogicalMemory memory)
                 return a.Symbol.Equals(b.Symbol);
             case PrimitiveType.Modular:
                 // Congruence
-                var modulus = a.Type.Size.IsZero ? Memory.CommonModulus : a.Type.Size;
-                return (a.Number - b.Number) % modulus == 0;
+                return (a.Number - b.Number) % a.Type.Size == 0;
             case PrimitiveType.Fractional:
                 return a.Fraction == b.Fraction;
             default:
@@ -464,7 +463,11 @@ public abstract class Executor(LogicalMemory memory)
 
     private BigInteger? ReadNumber(LogicalAddress address, PrimitiveType type)
     {
-        return IsInteger(type) && IsInteger(address.PrimitiveType) ? Memory.Read<BigInteger>(address) : null;
+        if(!IsInteger(type) || !IsInteger(address.PrimitiveType) || Memory.Read<BigInteger>(address) is not { } value)
+        {
+            return null;
+        }
+        return type == PrimitiveType.Integer && address.PrimitiveType == PrimitiveType.Modular ? value.PositiveModulo(address.Type.Size) : value;
     }
 
     private Fractional? ReadFractional(LogicalAddress address)
@@ -506,13 +509,7 @@ public abstract class Executor(LogicalMemory memory)
         switch(type)
         {
             case PrimitiveType.Modular:
-                var modulus = Memory.CommonModulus;
-                value %= modulus;
-                if(value.Sign < 0)
-                {
-                    value += modulus;
-                }
-                return value;
+                return value.PositiveModulo(Memory.CommonModulus);
             default:
                 return value;
         }

@@ -49,6 +49,7 @@ public sealed class OpCodeInfo
 
     static readonly OpCodeOperandInfo integer = new(PrimitiveType.Integer);
     static readonly OpCodeOperandInfo modular = new(anyModular);
+    static readonly OpCodeOperandInfo integral = new(anyModular, alternativeType: PrimitiveType.Integer);
     static readonly OpCodeOperandInfo fractional = new(PrimitiveType.Fractional);
     static readonly OpCodeOperandInfo symbolic = new(PrimitiveType.Symbolic);
     static readonly OpCodeOperandInfo booleanResult = new(boolean);
@@ -59,17 +60,25 @@ public sealed class OpCodeInfo
     // Target first
     static readonly OpCodeInfo[] call = { new([symbolic], false), new([symbolic, any], true) };
     static readonly OpCodeInfo[] block = { new([symbolic, integer], false), new([symbolic, integer, any], true) };
-    static readonly OpCodeInfo[] addition = Uniform(3, true, integer, modular, fractional);
-    static readonly OpCodeInfo[] multiplication = [.. Uniform(3, true, integer, modular, fractional), new([fractional, integer, fractional], false), new([fractional, fractional, integer], false)];
-    static readonly OpCodeInfo[] division = Uniform(3, true, integer);
-    static readonly OpCodeInfo[] extremum = Uniform(3, true, integer, fractional);
-    static readonly OpCodeInfo[] unary = Uniform(2, false, integer, modular);
-    static readonly OpCodeInfo[] negation = Uniform(2, false, integer, modular, fractional);
-    static readonly OpCodeInfo[] absolute = Uniform(2, false, integer);
-    static readonly OpCodeInfo[] inversion = Uniform(2, false, integer, modular, fractional);
+    static readonly OpCodeInfo integersToModular = Converting(3, true, modular, integer);
+    static readonly OpCodeInfo modularsToInteger = Converting(3, true, integer, modular);
+    static readonly OpCodeInfo integerToModular = Converting(2, false, modular, integer);
+    static readonly OpCodeInfo modularToInteger = Converting(2, false, integer, modular);
+    // Mixed integer and modular inputs
+    static readonly OpCodeInfo mixedToModular = new([modular, integral, integral], true, -2);
+    static readonly OpCodeInfo mixedToInteger = new([integer, integral, integral], true, -2);
+    static readonly OpCodeInfo[] addition = [.. Uniform(3, true, integer, modular, fractional), integersToModular, modularsToInteger, mixedToModular, mixedToInteger];
+    static readonly OpCodeInfo[] multiplication = [.. Uniform(3, true, integer, modular, fractional), new([fractional, integer, fractional], false), new([fractional, fractional, integer], false), integersToModular, modularsToInteger, mixedToModular, mixedToInteger];
+    static readonly OpCodeInfo[] division = [.. Uniform(3, true, integer), modularsToInteger, mixedToInteger];
+    static readonly OpCodeInfo[] extremum = [.. Uniform(3, true, integer, fractional), modularsToInteger, mixedToInteger];
+    static readonly OpCodeInfo[] unary = [.. Uniform(2, false, integer, modular), integerToModular, modularToInteger];
+    static readonly OpCodeInfo[] negation = [.. Uniform(2, false, integer, modular, fractional), integerToModular, modularToInteger];
+    static readonly OpCodeInfo[] absolute = [.. Uniform(2, false, integer), modularToInteger];
+    static readonly OpCodeInfo[] inversion = [.. Uniform(2, false, integer, modular, fractional), integerToModular, modularToInteger];
     static readonly OpCodeInfo[] ordering = Relational(integer, fractional);
     static readonly OpCodeInfo[] equality = Relational(integer, modular, fractional, symbolic);
-    static readonly OpCodeInfo[] copy = Uniform(2, false, integer, modular, fractional, symbolic);
+    static readonly OpCodeInfo[] swap = Uniform(2, false, integer, modular, fractional, symbolic);
+    static readonly OpCodeInfo[] copy = [.. swap, new([integer, modular], false, -1), new([modular, integer], false, -1)];
     
     // Target is symbol, extent is integer
     static readonly OpCodeInfo[] redim = { new([anchor, integer], false) };
@@ -78,14 +87,16 @@ public sealed class OpCodeInfo
     readonly OpCodeOperandInfo[] operands;
 
     public bool Variadic { get; }
+    public int Priority { get; }
     public int OperandCount => operands.Length;
 
     public OpCodeOperandInfo this[int operandIndex] => operands.Length == 0 ? any : operands[Math.Min(operandIndex, operands.Length - 1)];
 
-    private OpCodeInfo(OpCodeOperandInfo[] operands, bool variadic)
+    private OpCodeInfo(OpCodeOperandInfo[] operands, bool variadic, int priority = 0)
     {
         this.operands = operands;
         Variadic = variadic;
+        Priority = priority;
     }
 
     private static OpCodeInfo[] Uniform(int count, bool variadic, params OpCodeOperandInfo[] types)
@@ -102,6 +113,17 @@ public sealed class OpCodeInfo
             results[i] = new(operands, variadic);
         }
         return results;
+    }
+
+    private static OpCodeInfo Converting(int count, bool variadic, OpCodeOperandInfo destination, OpCodeOperandInfo source)
+    {
+        var operands = new OpCodeOperandInfo[count];
+        operands[0] = destination;
+        for(int i = 1; i < count; i++)
+        {
+            operands[i] = source;
+        }
+        return new(operands, variadic, -1);
     }
 
     private static OpCodeInfo[] Relational(params OpCodeOperandInfo[] types)
@@ -131,7 +153,8 @@ public sealed class OpCodeInfo
             OpCode.Abs => absolute,
             OpCode.Gt or OpCode.Gte or OpCode.Lt or OpCode.Lte => ordering,
             OpCode.Eq or OpCode.Neq => equality,
-            OpCode.Copy or OpCode.Swap => copy,
+            OpCode.Copy => copy,
+            OpCode.Swap => swap,
             OpCode.ReDim or OpCode.ReDimAdd or OpCode.ReDimSub => redim,
             OpCode.GetDim => getDim,
             _ => Array.Empty<OpCodeInfo>()
@@ -177,15 +200,17 @@ public sealed class OpCodeInfo
         var operands = types[start..];
         bool reflexive = (flags & InstructionFlags.Reflexive) != 0;
         OperandType?[]? agreed = null;
+        int priority = 0;
         foreach(var info in Get(opCode))
         {
-            if(!info.TryMatch(operands, reflexive, out var candidates))
+            if((agreed is not null && info.Priority < priority) || !info.TryMatch(operands, reflexive, out var candidates))
             {
                 continue;
             }
-            if(agreed is null)
+            if(agreed is null || info.Priority > priority)
             {
                 agreed = candidates;
+                priority = info.Priority;
                 continue;
             }
             for(int i = 0; i < agreed.Length; i++)
@@ -281,7 +306,16 @@ public sealed class OpCodeInfo
         // Modulars of unspecified size must all agree
         for(int slot = 0; slot < count; slot++)
         {
-            if(types[reflexive && slot > 0 ? slot - 1 : slot] is not { } type || this[slot].ValidType is not { } valid)
+            if(types[reflexive && slot > 0 ? slot - 1 : slot] is not { } type)
+            {
+                continue;
+            }
+            if(type.PrimitiveType == PrimitiveType.Modular && type.Size.Sign <= 0)
+            {
+                // Invalid modulus
+                return false;
+            }
+            if(this[slot].ValidType is not { } valid || type.PrimitiveType == this[slot].AlternativeType)
             {
                 continue;
             }
@@ -317,8 +351,8 @@ public sealed class OpCodeInfo
             {
                 continue;
             }
-            OperandType? candidate = this[slot].ValidType is { } valid && !(valid.PrimitiveType == PrimitiveType.Modular && valid.Size.IsZero)
-                ? valid
+            OperandType? candidate = this[slot].AlternativeType is not null ? null
+                : this[slot].ValidType is { } valid && !(valid.PrimitiveType == PrimitiveType.Modular && valid.Size.IsZero) ? valid
                 : this[slot].ValidType is not null && !modulus.IsZero ? new OperandType(PrimitiveType.Modular, modulus) : null;
             if(candidates[operand] is { } previous && !previous.Equals(candidate))
             {
@@ -341,8 +375,9 @@ public sealed class OpCodeInfo
     }
 }
 
-public sealed class OpCodeOperandInfo(OperandType? validType, PrimitiveType? overrideType = null)
+public sealed class OpCodeOperandInfo(OperandType? validType, PrimitiveType? overrideType = null, PrimitiveType? alternativeType = null)
 {
     public PrimitiveType? OverrideType => overrideType;
     public OperandType? ValidType => validType;
+    public PrimitiveType? AlternativeType => alternativeType;
 }

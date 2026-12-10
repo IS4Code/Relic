@@ -137,9 +137,7 @@ public class LogicalMemory
         {
             distance += anchor.GetBlock(from).Length;
         }
-        var size = this.size[from.PrimitiveType];
-        distance %= size;
-        return distance.Sign < 0 ? distance + size : distance;
+        return distance.PositiveModulo(size[from.PrimitiveType]);
     }
 
     private bool ForEachRun(LogicalAddress a, LogicalAddress b, BigInteger count, Action<PhysicalAddress, PhysicalAddress, BigInteger> action)

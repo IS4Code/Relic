@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Buffers;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Xml;
@@ -8,6 +9,12 @@ namespace RelicEngine;
 
 static class Extensions
 {
+    public static BigInteger PositiveModulo(this BigInteger value, BigInteger modulus)
+    {
+        var remainder = value % modulus;
+        return remainder.Sign < 0 ? remainder + BigInteger.Abs(modulus) : remainder;
+    }
+
     public static Match Match(this Regex regex, ReadOnlyMemory<char> input)
     {
         if(MemoryMarshal.TryGetString(input, out var text, out int start, out int length))
