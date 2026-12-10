@@ -15,7 +15,7 @@ public abstract class Executor(LogicalMemory memory)
             case OpCode.Call:
                 Invoke(operands);
                 break;
-            case OpCode.Add or OpCode.Sub or OpCode.Mul or OpCode.Div or OpCode.Mod or OpCode.Min or OpCode.Max:
+            case OpCode.Add or OpCode.Sub or OpCode.Mul or OpCode.InvMul or OpCode.Div or OpCode.Mod or OpCode.Min or OpCode.Max:
                 Binary(opcode, operands);
                 break;
             case OpCode.Incr or OpCode.Decr or OpCode.Neg or OpCode.Inv or OpCode.Abs:
@@ -310,6 +310,9 @@ public abstract class Executor(LogicalMemory memory)
                 OpCode.Sub => a - fraction,
                 OpCode.Mul when destination.PrimitiveType == PrimitiveType.Modular => ScaleModular(a, fraction, destination.Type.Size),
                 OpCode.Mul => a * fraction,
+                OpCode.InvMul when fraction.IsZero => a,
+                OpCode.InvMul when destination.PrimitiveType == PrimitiveType.Modular => ScaleModular(a - BigInteger.One, -fraction, destination.Type.Size) + BigInteger.One,
+                OpCode.InvMul => (a - BigInteger.One) * -fraction + BigInteger.One,
                 OpCode.Div when !fraction.IsZero => a / fraction,
                 OpCode.Mod when !fraction.IsZero => a % fraction,
                 _ => null
@@ -323,6 +326,7 @@ public abstract class Executor(LogicalMemory memory)
             OpCode.Add => a + number,
             OpCode.Sub => a - number,
             OpCode.Mul => a * number,
+            OpCode.InvMul => (a - BigInteger.One) * (BigInteger.One - number) + BigInteger.One,
             OpCode.Div when !number.IsZero => a / number,
             OpCode.Mod when !number.IsZero => a % number,
             _ => null
@@ -555,6 +559,7 @@ public abstract class Executor(LogicalMemory memory)
             OpCode.Add => a + b,
             OpCode.Sub => a - b,
             OpCode.Mul => a * b,
+            OpCode.InvMul => a + b - a * b,
             OpCode.Div => a / b,
             OpCode.Mod => a % b,
             OpCode.Min or OpCode.Max => Extremum(opcode, type, a, b).Whole,
