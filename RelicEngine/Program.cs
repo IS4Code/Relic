@@ -19,7 +19,7 @@ public class Program
     public Program()
     {
         SymbolRegistry["null"] = Symbol.Null;
-        SymbolRegistry["print"] = new(new SystemFunction(Print));
+        SymbolRegistry["print"] = new(SystemFunction.Create(Print));
         foreach(var opCode in Enum.GetValues<OpCode>())
         {
             // Intrinsics
@@ -27,7 +27,7 @@ public class Program
         }
     }
 
-    private void Print(ReadOnlySpan<LogicalAddress> arguments, Executor executor)
+    private void Print(ReadOnlySpan<LogicalAddress> arguments, int overload, Executor executor)
     {
         var memory = executor.Memory;
         foreach(var argument in arguments)

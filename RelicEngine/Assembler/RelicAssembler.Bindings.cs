@@ -225,6 +225,15 @@ partial class RelicAssembler
         return FindImmediateSymbol(operandText)?.Value as OpCode?;
     }
 
+    private SystemFunction? FindSystemFunction(ReadOnlyMemory<char> operandText, ReadOnlyMemory<char> typeText)
+    {
+        if(!(typeText.IsEmpty || typeText.Span is "s"))
+        {
+            return null;
+        }
+        return FindImmediateSymbol(operandText)?.Value as SystemFunction;
+    }
+
     private Symbol? FindImmediateSymbol(ReadOnlyMemory<char> name)
     {
         if(

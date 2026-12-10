@@ -49,12 +49,9 @@ public abstract class Executor(LogicalMemory memory)
 
     protected abstract void Repeat(Symbol target, BigInteger count, ReadOnlySpan<LogicalAddress> operands);
 
-    protected virtual void SystemCall(Symbol target, ReadOnlySpan<LogicalAddress> arguments)
+    protected virtual void SystemCall(Symbol target, SystemFunction function, int overload, ReadOnlySpan<LogicalAddress> arguments)
     {
-        if(target.Value is SystemFunction function)
-        {
-            function(arguments, this);
-        }
+        function.Invoke(arguments, overload, this);
     }
 
     private void Invoke(ReadOnlySpan<LogicalAddress> operands)
@@ -74,13 +71,16 @@ public abstract class Executor(LogicalMemory memory)
                 Call(anchor, arguments);
                 break;
             case OpCode intrinsic:
-                if(OpCodeInfo.IsValid(intrinsic, arguments))
+                if(Signature.IsValid(intrinsic, arguments))
                 {
                     Execute(intrinsic, arguments);
                 }
                 break;
-            default:
-                SystemCall(target, arguments);
+            case SystemFunction function:
+                if(Signature.Match(function.Signatures, arguments) is var overload and >= 0)
+                {
+                    SystemCall(target, function, overload, arguments);
+                }
                 break;
         }
     }
@@ -103,7 +103,10 @@ public abstract class Executor(LogicalMemory memory)
             return;
         }
         var rest = operands[2..];
-        if(target.Value is OpCode opCode && !OpCodeInfo.IsValid(opCode, rest))
+        if(
+            (target.Value is OpCode opCode && !Signature.IsValid(opCode, rest)) ||
+            (target.Value is SystemFunction function && Signature.Match(function.Signatures, rest) < 0)
+        )
         {
             // Invalid
             return;

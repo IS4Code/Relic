@@ -128,11 +128,16 @@ partial class RelicAssembler
             }
         }
 
+        SystemFunction? function = null;
         if(code == OpCode.Call && FindIntrinsic(operandTexts[0].operand, operandTexts[0].type) is { } intrinsic)
         {
             // Inlined
             code = intrinsic;
             operandTexts.RemoveAt(0);
+        }
+        else if(code == OpCode.Call)
+        {
+            function = FindSystemFunction(operandTexts[0].operand, operandTexts[0].type);
         }
 
         if(condition is { } conditionOperand)
@@ -151,13 +156,18 @@ partial class RelicAssembler
             if(i >= start)
             {
                 int operandIndex = duplicated && i > start ? i - start + 1 : i - start;
-                overrides[i] = OpCodeInfo.GetOverrideType(code, operandIndex);
+                overrides[i] = Signature.GetOverrideType(code, operandIndex);
             }
             types[i] = GetKnownType(operandText, typeText.IsEmpty ? null : ParseTypeName(typeText), overrides[i]);
         }
-        if(!OpCodeInfo.TryResolve(code, flags, types))
+        if(!Signature.TryResolve(code, flags, types))
         {
             throw new ArgumentException($"'{instruction}' has operand types that are not valid for {code}.", nameof(instruction));
+        }
+        if(function is not null && !Signature.TryResolve(function.Signatures, InstructionFlags.None, types.AsSpan(start + 1), false))
+        {
+            // Arguments after the target
+            throw new ArgumentException($"'{instruction}' has argument types that are not valid for '{operandTexts[start].operand}'.", nameof(instruction));
         }
 
         var anchor = activeAnchor!;

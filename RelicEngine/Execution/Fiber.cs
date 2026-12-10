@@ -44,7 +44,7 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
             operandsBuffer.Clear();
             var operandDefinitions = instruction.Operands;
             int operandsStart = instruction.Conditional ? 1 : 0;
-            if(!OpCodeInfo.IsValid(instruction, out var info))
+            if(!Signature.IsValid(instruction, out var info))
             {
                 // Invalid - skip all operands
                 SkipOperands(instruction, 0, null);
@@ -64,7 +64,7 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
             for(int i = operandsStart; i < operandDefinitions.Count; i++)
             {
                 var definition = operandDefinitions[i];
-                var address = info[OpCodeInfo.GetOperandIndex(instruction, i - operandsStart)].OverrideType is { } overridden
+                var address = info[Signature.GetOperandIndex(instruction, i - operandsStart)].OverrideType is { } overridden
                     ? ReadOperand(definition with { Type = overridden }) with { Type = definition.Type }
                     : ReadOperand(definition);
                 operandsBuffer.Add(address);
@@ -223,7 +223,7 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         }
     }
 
-    private void SkipOperands(Instruction instruction, int start, OpCodeInfo? info)
+    private void SkipOperands(Instruction instruction, int start, Signature? info)
     {
         var operandDefinitions = instruction.Operands;
         int operandsStart = instruction.Conditional ? 1 : 0;
@@ -235,8 +235,8 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
                 SkipOperand(definition);
                 continue;
             }
-            int operandIndex = OpCodeInfo.GetOperandIndex(instruction, i - operandsStart);
-            var overridden = info is not null ? info[operandIndex].OverrideType : OpCodeInfo.GetOverrideType(instruction.OpCode, operandIndex);
+            int operandIndex = Signature.GetOperandIndex(instruction, i - operandsStart);
+            var overridden = info is not null ? info[operandIndex].OverrideType : Signature.GetOverrideType(instruction.OpCode, operandIndex);
             SkipOperand(overridden is { } type ? definition with { Type = type } : definition);
         }
     }
