@@ -13,7 +13,8 @@ partial class RelicAssembler
     readonly NameTable bindingsNameTable = new();
     readonly LogicalMemory definitionMemory = new();
 
-    readonly Scope globalScope = new();
+    readonly Dictionary<string, BindingDefinition> bindings = new();
+    readonly Scope globalScope = new(null);
     Scope? functionScope;
 
     Scope CurrentScope => functionScope ?? globalScope;
@@ -24,9 +25,9 @@ partial class RelicAssembler
         BindDefinition("false".AsMemory(), ModularToBinding(BigInteger.Zero, 2));
     }
 
-    private void EnterScope()
+    private void EnterScope(string name)
     {
-        functionScope = new();
+        functionScope = new(name);
     }
 
     private void ExitScope()
@@ -55,7 +56,18 @@ partial class RelicAssembler
     {
         var key = bindingsNameTable.Add(name);
         var scope = CurrentScope;
-        scope.Bindings[key] = definition;
+        // Stays accessible through scope namespace
+        var qualified = scope.Qualify(key);
+        bindings[qualified] = definition;
+        FillUnresolved(scope, key, definition);
+        if(scope != globalScope)
+        {
+            FillUnresolved(globalScope, qualified, definition);
+        }
+    }
+
+    private static void FillUnresolved(Scope scope, string key, BindingDefinition definition)
+    {
         if(scope.UnresolvedBindings.Remove(key, out var list))
         {
             foreach(var address in list)
@@ -201,11 +213,17 @@ partial class RelicAssembler
 
     private BindingDefinition? FindBinding(string key)
     {
-        if(functionScope != null && functionScope.Bindings.TryGetValue(key, out var definition))
+        if(functionScope != null && FindQualifiedBinding(functionScope.Qualify(key)) is { } imported)
         {
-            return definition;
+            // Scope namespace is imported
+            return imported;
         }
-        if(globalScope.Bindings.TryGetValue(key, out definition))
+        return FindQualifiedBinding(key);
+    }
+
+    private BindingDefinition? FindQualifiedBinding(string key)
+    {
+        if(bindings.TryGetValue(key, out var definition))
         {
             return definition;
         }
@@ -303,10 +321,11 @@ partial class RelicAssembler
         Block.Copy(source[address.PrimitiveType], 0, target, target.GetPhysicalIndex(address.Index), 1);
     }
 
-    sealed class Scope
+    sealed class Scope(string? name)
     {
-        public Dictionary<string, BindingDefinition> Bindings { get; } = new();
         public Dictionary<string, List<LogicalAddress>> UnresolvedBindings { get; } = new();
+
+        public string Qualify(string key) => name is null ? key : $"{name}.{key}";
     }
 
     [StructLayout(LayoutKind.Auto)]

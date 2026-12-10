@@ -152,9 +152,9 @@ public partial class RelicAssembler
         return -1;
     }
 
-    static readonly Regex topRegex = new($@"^({ws}(?<func>\w+){ws}\(\){ws}|{ws}(?<array>\w+){ws}\[(?<sizes>[^\]]*)\]{ws}|{ws})$", regexOptions);
+    static readonly Regex topRegex = new($@"^({ws}(?<func>{identifier}){ws}\(\){ws}|{ws}(?<array>{identifier}){ws}\[(?<sizes>[^\]]*)\]{ws}|{ws})$", regexOptions);
     static readonly Regex blockRegex = new($@"^{ws}(?<end>end{ws})?$", regexOptions);
-    static readonly Regex bindRegex = new($@"^{ws}(?<name>[^\W\d]\w*){ws}:=(?<address>{ws}&)?{op}$", regexOptions);
+    static readonly Regex bindRegex = new($@"^{ws}(?<name>{identifier}){ws}:=(?<address>{ws}&)?{op}$", regexOptions);
     private void Line(ReadOnlyMemory<char> line)
     {
         line = StripComments(line);
@@ -228,7 +228,7 @@ public partial class RelicAssembler
         anchorIndex = default;
         declaredExtents = default;
         this.mode = mode;
-        EnterScope();
+        EnterScope(bindingsNameTable.Add(name));
     }
 
     private void ExitAnchor()

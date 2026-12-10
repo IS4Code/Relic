@@ -416,7 +416,8 @@ partial class RelicAssembler
         return source;
     }
 
-    static readonly Regex identifierRegex = new(@"^[^\W\d]\w*$", regexOptions);
+    const string identifier = @"[^\W\d]\w*(\.[^\W\d]\w*)*";
+    static readonly Regex identifierRegex = new($@"^{identifier}$", regexOptions);
     private List<(ReadOnlyMemory<char> Text, ReadOnlyMemory<char> Type)>? GetBlockItems(ReadOnlyMemory<char> operand)
     {
         var span = operand.Span;
