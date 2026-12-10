@@ -50,6 +50,27 @@ public partial class RelicAssembler
         }
     }
 
+    public void Finish()
+    {
+        var unresolved = globalScope.UnresolvedBindings;
+        foreach(var (key, list) in unresolved)
+        {
+            if(Program.SymbolRegistry.TryGetValue(key, out var symbol))
+            {
+                var definition = SymbolToBinding(symbol);
+                foreach(var address in list)
+                {
+                    ResolveBinding(key, address, definition);
+                }
+                unresolved.Remove(key);
+            }
+        }
+        if(unresolved.Count > 0)
+        {
+            throw new ArgumentException($"Undefined names: {String.Join(", ", unresolved.Keys)}.");
+        }
+    }
+
     // lang=regex
     const string ws = @"(\s|/\*[^*]*\*+([^/*][^*]*\*+)*/)*";
 
