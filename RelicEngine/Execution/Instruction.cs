@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Numerics;
@@ -63,6 +64,9 @@ public readonly struct OperandDefinitions : IReadOnlyList<OperandDefinition>, IE
         return obj is OperandDefinitions other && Equals(other);
     }
 
+    public static bool operator ==(OperandDefinitions a, OperandDefinitions b) => a.Equals(b);
+    public static bool operator !=(OperandDefinitions a, OperandDefinitions b) => !a.Equals(b);
+
     public override readonly int GetHashCode()
     {
         var hash = new HashCode();
@@ -107,9 +111,9 @@ public sealed record OperandSource
         this.count = count;
     }
 
-    public OperandSource(OperandSource anchor, OperandSource? offset = null, OperandSource? row = null, OperandSource? stride = null)
+    public OperandSource(OperandSource anchor, IndexSum sum = default)
     {
-        data = new OperandIndex(anchor, offset, row, stride);
+        data = new OperandIndex(anchor, sum);
     }
 
     public bool TryGetImmediate(out int count)
@@ -125,4 +129,124 @@ public sealed record OperandSource
     }
 }
 
-public readonly record struct OperandIndex(OperandSource Anchor, OperandSource? Offset, OperandSource? Row, OperandSource? Stride);
+public readonly record struct OperandIndex(OperandSource Anchor, IndexSum Sum);
+
+public readonly struct IndexSum : IReadOnlyList<IndexProduct>, IEquatable<IndexSum>
+{
+    readonly ImmutableList<IndexProduct>? _terms;
+    ImmutableList<IndexProduct> terms => _terms ?? ImmutableList<IndexProduct>.Empty;
+
+    public int Count => terms.Count;
+
+    public IndexProduct this[int index] => terms[index];
+
+    public IndexSum(IEnumerable<IndexProduct> terms)
+    {
+        _terms = ImmutableList.CreateRange(terms);
+    }
+
+    IndexSum(ImmutableList<IndexProduct> terms)
+    {
+        _terms = terms;
+    }
+
+    public IndexSum Concat(IndexSum other)
+    {
+        return new(terms.AddRange(other.terms));
+    }
+
+    public readonly bool Equals(IndexSum other)
+    {
+        return terms.SequenceEqual(other.terms);
+    }
+
+    public override readonly bool Equals([NotNullWhen(true)] object? obj)
+    {
+        return obj is IndexSum other && Equals(other);
+    }
+
+    public static bool operator ==(IndexSum a, IndexSum b) => a.Equals(b);
+    public static bool operator !=(IndexSum a, IndexSum b) => !a.Equals(b);
+
+    public override readonly int GetHashCode()
+    {
+        var hash = new HashCode();
+        foreach(var term in terms)
+        {
+            hash.Add(term);
+        }
+        return hash.ToHashCode();
+    }
+
+    public ImmutableList<IndexProduct>.Enumerator GetEnumerator()
+    {
+        return terms.GetEnumerator();
+    }
+
+    IEnumerator<IndexProduct> IEnumerable<IndexProduct>.GetEnumerator()
+    {
+        IReadOnlyList<IndexProduct> list = terms;
+        return list.GetEnumerator();
+    }
+
+    IEnumerator IEnumerable.GetEnumerator()
+    {
+        IReadOnlyList<IndexProduct> list = terms;
+        return list.GetEnumerator();
+    }
+}
+
+public readonly struct IndexProduct : IReadOnlyList<OperandSource>, IEquatable<IndexProduct>
+{
+    readonly OperandSource[]? _factors;
+    OperandSource[] factors => _factors ?? Array.Empty<OperandSource>();
+
+    public int Count => factors.Length;
+
+    public OperandSource this[int index] => factors[index];
+
+    public IndexProduct(ReadOnlySpan<OperandSource> factors)
+    {
+        _factors = factors.ToArray();
+    }
+
+    public readonly bool Equals(IndexProduct other)
+    {
+        return factors.AsSpan().SequenceEqual(other.factors.AsSpan());
+    }
+
+    public override readonly bool Equals([NotNullWhen(true)] object? obj)
+    {
+        return obj is IndexProduct other && Equals(other);
+    }
+
+    public static bool operator ==(IndexProduct a, IndexProduct b) => a.Equals(b);
+    public static bool operator !=(IndexProduct a, IndexProduct b) => !a.Equals(b);
+
+    public override readonly int GetHashCode()
+    {
+        var hash = new HashCode();
+        foreach(var factor in factors)
+        {
+            hash.Add(factor);
+        }
+        return hash.ToHashCode();
+    }
+
+    public ArraySegment<OperandSource>.Enumerator GetEnumerator()
+    {
+        return new ArraySegment<OperandSource>(factors).GetEnumerator();
+    }
+
+    IEnumerator<OperandSource> IEnumerable<OperandSource>.GetEnumerator()
+    {
+        IReadOnlyList<OperandSource> list = factors;
+        return list.GetEnumerator();
+    }
+
+    IEnumerator IEnumerable.GetEnumerator()
+    {
+        IReadOnlyList<OperandSource> list = factors;
+        return list.GetEnumerator();
+    }
+}

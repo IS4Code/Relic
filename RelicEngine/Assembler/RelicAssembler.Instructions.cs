@@ -331,7 +331,14 @@ partial class RelicAssembler
 
     // lang=regex
     const string expr = @"([^][+*]|(?(open)[+*]|(?!))|(?<open>\[)|(?<-open>\]))+(?(open)(?!))";
-    static readonly Regex indexingOperand = new($@"^(?<anchor>{expr}){ws}\[{ws}((?<offset>{expr})({ws}\+{ws}(?<row>{expr})({ws}\*{ws}(?<stride>{expr}))?)?)?{ws}\]$", regexOptions);
+
+    // lang=regex
+    const string factor = @"(?<factor>(?>([^][+*/\s]|/(?!\*)|(?<open>\[))([^][+*/]|/(?!\*)|(?(open)[+*/]|(?!))|(?<open>\[)|(?<-open>\]))*(?(open)(?!))))";
+
+    // lang=regex
+    const string term = $@"(?<term>{factor}({ws}\*{ws}{factor})*)";
+
+    static readonly Regex indexingOperand = new($@"^(?<anchor>{expr}){ws}\[{ws}({term}({ws}\+{ws}{term})*)?{ws}\]$", regexOptions);
     private OperandSource ParseOperandSource(ReadOnlyMemory<char> operand, OperandType type)
     {
         operand = operand.Trim();
@@ -340,10 +347,22 @@ partial class RelicAssembler
             return Constant(operand, type);
         }
         var anchor = ParseIndexPart(operand.Slice(match.Groups["anchor"].ValueSpan), PrimitiveType.Symbolic);
-        var offset = match.Groups["offset"] is { Success: true } offsetGroup ? ParseIndexPart(operand.Slice(offsetGroup.ValueSpan), PrimitiveType.Integer) : null;
-        var row = match.Groups["row"] is { Success: true } rowGroup ? ParseIndexPart(operand.Slice(rowGroup.ValueSpan), PrimitiveType.Integer) : null;
-        var stride = match.Groups["stride"] is { Success: true } strideGroup ? ParseIndexPart(operand.Slice(strideGroup.ValueSpan), PrimitiveType.Integer) : null;
-        return new(anchor, offset, row, stride);
+        var factorCaptures = match.Groups["factor"].Captures;
+        var terms = new List<IndexProduct>();
+        var factors = new List<OperandSource>();
+        int nextFactor = 0;
+        foreach(Capture termCapture in match.Groups["term"].Captures)
+        {
+            int termEnd = termCapture.Index + termCapture.Length;
+            factors.Clear();
+            while(nextFactor < factorCaptures.Count && factorCaptures[nextFactor].Index < termEnd)
+            {
+                factors.Add(ParseIndexPart(operand.Slice(factorCaptures[nextFactor].ValueSpan), PrimitiveType.Integer));
+                nextFactor++;
+            }
+            terms.Add(new(CollectionsMarshal.AsSpan(factors)));
+        }
+        return new(anchor, new IndexSum(terms));
     }
 
     private OperandSource ParseIndexPart(ReadOnlyMemory<char> operand, OperandType type)

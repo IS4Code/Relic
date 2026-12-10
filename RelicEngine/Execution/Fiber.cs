@@ -241,12 +241,8 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         }
     }
 
-    private BigInteger? ReadInteger(OperandSource? source, ref bool invalid)
+    private BigInteger? ReadInteger(OperandSource source, ref bool invalid)
     {
-        if(source is null)
-        {
-            return null;
-        }
         var result = Memory.Read<BigInteger>(ReadOperand(new(PrimitiveType.Integer, source)));
         if(result is null)
         {
@@ -261,9 +257,9 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         if(definition.Source.TryGetImmediate(out int count))
         {
             // Immediate - address comes from constant block
-            var index = frame.CodeIndex[type];
+            var constantIndex = frame.CodeIndex[type];
             frame.CodeIndex[type] += count;
-            return new(frame.Code, type, index);
+            return new(frame.Code, type, constantIndex);
         }
         if(!definition.Source.TryGetIndex(out var data))
         {
@@ -274,16 +270,23 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         var anchorSymbol = Memory.Read<Symbol>(ReadOperand(new(PrimitiveType.Symbolic, data.Anchor)));
 
         bool invalid = false;
-        var offset = ReadInteger(data.Offset, ref invalid) ?? BigInteger.Zero;
-        var row = ReadInteger(data.Row, ref invalid) ?? BigInteger.Zero;
-        var stride = ReadInteger(data.Stride, ref invalid) ?? BigInteger.One;
+        var index = BigInteger.Zero;
+        foreach(var term in data.Sum)
+        {
+            var product = BigInteger.One;
+            foreach(var factor in term)
+            {
+                product *= ReadInteger(factor, ref invalid) ?? BigInteger.Zero;
+            }
+            index += product;
+        }
 
         if(invalid || anchorSymbol?.Value is not Anchor anchor)
         {
             return LogicalAddress.Null with { Type = type };
         }
 
-        return new(anchor, type, offset + row * stride);
+        return new(anchor, type, index);
     }
 
     private void SkipOperand(OperandDefinition definition)
@@ -303,19 +306,12 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         // Read all operands fully first
         SkipOperand(new(PrimitiveType.Symbolic, data.Anchor));
 
-        if(data.Offset is { } offsetSource)
+        foreach(var term in data.Sum)
         {
-            SkipOperand(new(PrimitiveType.Integer, offsetSource));
-        }
-
-        if(data.Row is { } rowSource)
-        {
-            SkipOperand(new(PrimitiveType.Integer, rowSource));
-        }
-
-        if(data.Stride is { } strideSource)
-        {
-            SkipOperand(new(PrimitiveType.Integer, strideSource));
+            foreach(var factor in term)
+            {
+                SkipOperand(new(PrimitiveType.Integer, factor));
+            }
         }
     }
 
