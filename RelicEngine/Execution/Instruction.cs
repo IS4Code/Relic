@@ -29,6 +29,36 @@ public sealed record Instruction(
         get => (Flags & InstructionFlags.Returning) != 0;
         init => Flags = value ? (Flags | InstructionFlags.Returning) : (Flags & ~InstructionFlags.Returning);
     }
+
+    static readonly Signature invalid = new([], false);
+
+    Signature? _overload;
+    public Signature? Overload {
+        get {
+            var cached = _overload ??= (Signature.IsValid(this, out var matching) ? matching : invalid);
+            return Object.ReferenceEquals(cached, invalid) ? null : cached;
+        }
+    }
+
+    [MemberNotNullWhen(true, nameof(Overload))]
+    public bool IsValid => Overload is not null;
+
+    private Instruction(Instruction original)
+    {
+        OpCode = original.OpCode;
+        Operands = original.Operands;
+        Flags = original.Flags;
+    }
+
+    public bool Equals(Instruction? other)
+    {
+        return other is not null && OpCode == other.OpCode && Operands == other.Operands && Flags == other.Flags;
+    }
+
+    public override int GetHashCode()
+    {
+        return HashCode.Combine(OpCode, Operands, Flags);
+    }
 }
 
 [Flags]

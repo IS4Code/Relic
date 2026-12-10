@@ -44,7 +44,7 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
             operandsBuffer.Clear();
             var operandDefinitions = instruction.Operands;
             int operandsStart = instruction.Conditional ? 1 : 0;
-            if(!Signature.IsValid(instruction, out var info))
+            if(instruction.Overload is not { } info)
             {
                 // Invalid - skip all operands
                 SkipOperands(instruction, 0, null);
