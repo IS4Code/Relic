@@ -327,10 +327,11 @@ public abstract class Executor(LogicalMemory memory)
         {
             return;
         }
+        bool ordered = opcode is not (OpCode.Eq or OpCode.Neq);
         Comparand? previous = null;
         for(int i = 1; i < operands.Length; i++)
         {
-            if(ReadComparand(operands[i]) is not { } next)
+            if(ReadComparand(operands[i], ordered) is not { } next)
             {
                 continue;
             }
@@ -351,18 +352,22 @@ public abstract class Executor(LogicalMemory memory)
         WriteNumber(destination, value);
     }
 
-    private readonly record struct Comparand(OperandType Type, BigInteger Number, Fractional Fraction, Symbol Symbol);
+    private readonly record struct Comparand(PrimitiveType Type, BigInteger Number, BigInteger Modulus, Fractional Fraction, Symbol Symbol);
 
-    private Comparand? ReadComparand(LogicalAddress address)
+    private Comparand? ReadComparand(LogicalAddress address, bool ordered)
     {
         switch(address.PrimitiveType)
         {
             case PrimitiveType.Integer or PrimitiveType.Modular:
-                return Memory.Read<BigInteger>(address) is { } integer ? new(address.Type, integer, default, default) : null;
+                if(ordered || address.PrimitiveType == PrimitiveType.Integer)
+                {
+                    return ReadNumber(address, PrimitiveType.Integer) is { } integer ? new(PrimitiveType.Integer, integer, default, default, default) : null;
+                }
+                return Memory.Read<BigInteger>(address) is { } stored ? new(PrimitiveType.Integer, stored, address.Type.Size, default, default) : null;
             case PrimitiveType.Fractional:
-                return Memory.Read<Fractional>(address) is { } fractional ? new(address.Type, default, fractional, default) : null;
+                return Memory.Read<Fractional>(address) is { } fractional ? new(PrimitiveType.Fractional, default, default, fractional, default) : null;
             case PrimitiveType.Symbolic:
-                return Memory.Read<Symbol>(address) is { } symbol ? new(address.Type, default, default, symbol) : null;
+                return Memory.Read<Symbol>(address) is { } symbol ? new(PrimitiveType.Symbolic, default, default, default, symbol) : null;
             default:
                 return null;
         }
@@ -383,23 +388,51 @@ public abstract class Executor(LogicalMemory memory)
 
     private static int Order(Comparand a, Comparand b)
     {
-        return a.Type.PrimitiveType == PrimitiveType.Fractional ? a.Fraction.CompareTo(b.Fraction) : a.Number.CompareTo(b.Number);
+        return (a.Type, b.Type) switch {
+            (PrimitiveType.Fractional, PrimitiveType.Fractional) => a.Fraction.CompareTo(b.Fraction),
+            (PrimitiveType.Fractional, _) => Order(a.Fraction, b.Number),
+            (_, PrimitiveType.Fractional) => -Order(b.Fraction, a.Number),
+            _ => a.Number.CompareTo(b.Number)
+        };
+    }
+
+    private static int Order(Fractional fraction, BigInteger number)
+    {
+        return number.Sign < 0 ? 1 : !number.IsZero ? -1 : fraction.IsZero ? 0 : 1;
     }
 
     private bool AreEqual(Comparand a, Comparand b)
     {
-        switch(a.Type.PrimitiveType)
+        if(a.Type != b.Type)
+        {
+            // Only 0 on both sides
+            return a.Type == PrimitiveType.Fractional ? a.Fraction.IsZero && IsZero(b) : b.Fraction.IsZero && IsZero(a);
+        }
+        switch(a.Type)
         {
             case PrimitiveType.Symbolic:
                 return a.Symbol.Equals(b.Symbol);
-            case PrimitiveType.Modular:
-                // Congruence
-                return (a.Number - b.Number) % a.Type.Size == 0;
             case PrimitiveType.Fractional:
                 return a.Fraction == b.Fraction;
             default:
-                return a.Number == b.Number;
+                return (a.Modulus.IsZero, b.Modulus.IsZero) switch {
+                    (true, true) => a.Number == b.Number,
+                    // Congruence
+                    (false, false) => (a.Number - b.Number) % a.Modulus == 0,
+                    (true, false) => EqualsRemainder(a.Number, b.Number, b.Modulus),
+                    (false, true) => EqualsRemainder(b.Number, a.Number, a.Modulus)
+                };
         }
+    }
+
+    private static bool IsZero(Comparand number)
+    {
+        return number.Modulus.IsZero ? number.Number.IsZero : (number.Number % number.Modulus).IsZero;
+    }
+
+    private static bool EqualsRemainder(BigInteger integer, BigInteger stored, BigInteger modulus)
+    {
+        return integer.Sign >= 0 && integer < modulus && (integer - stored) % modulus == 0;
     }
 
     protected virtual void Copy(ReadOnlySpan<LogicalAddress> operands)

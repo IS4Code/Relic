@@ -49,7 +49,8 @@ public sealed class OpCodeInfo
 
     static readonly OpCodeOperandInfo integer = new(PrimitiveType.Integer);
     static readonly OpCodeOperandInfo modular = new(anyModular);
-    static readonly OpCodeOperandInfo integral = new(anyModular, alternativeType: PrimitiveType.Integer);
+    static readonly OpCodeOperandInfo integral = new(anyModular, null, PrimitiveType.Integer);
+    static readonly OpCodeOperandInfo numeric = new(anyModular, null, PrimitiveType.Integer, PrimitiveType.Fractional);
     static readonly OpCodeOperandInfo fractional = new(PrimitiveType.Fractional);
     static readonly OpCodeOperandInfo symbolic = new(PrimitiveType.Symbolic);
     static readonly OpCodeOperandInfo booleanResult = new(boolean);
@@ -75,8 +76,9 @@ public sealed class OpCodeInfo
     static readonly OpCodeInfo[] negation = [.. Uniform(2, false, integer, modular, fractional), integerToModular, modularToInteger];
     static readonly OpCodeInfo[] absolute = [.. Uniform(2, false, integer), modularToInteger];
     static readonly OpCodeInfo[] inversion = [.. Uniform(2, false, integer, modular, fractional), integerToModular, modularToInteger];
-    static readonly OpCodeInfo[] ordering = Relational(integer, fractional);
-    static readonly OpCodeInfo[] equality = Relational(integer, modular, fractional, symbolic);
+    static readonly OpCodeInfo mixedRelation = new([booleanResult, numeric, numeric], true, -2);
+    static readonly OpCodeInfo[] ordering = [.. Relational(integer, modular, fractional), mixedRelation];
+    static readonly OpCodeInfo[] equality = [.. Relational(integer, modular, fractional, symbolic), mixedRelation];
     static readonly OpCodeInfo[] swap = Uniform(2, false, integer, modular, fractional, symbolic);
     static readonly OpCodeInfo[] copy = [.. swap, new([integer, modular], false, -1), new([modular, integer], false, -1)];
     
@@ -315,7 +317,7 @@ public sealed class OpCodeInfo
                 // Invalid modulus
                 return false;
             }
-            if(this[slot].ValidType is not { } valid || type.PrimitiveType == this[slot].AlternativeType)
+            if(this[slot].ValidType is not { } valid || this[slot].IsAlternative(type.PrimitiveType))
             {
                 continue;
             }
@@ -351,7 +353,7 @@ public sealed class OpCodeInfo
             {
                 continue;
             }
-            OperandType? candidate = this[slot].AlternativeType is not null ? null
+            OperandType? candidate = !this[slot].AlternativeTypes.IsEmpty ? null
                 : this[slot].ValidType is { } valid && !(valid.PrimitiveType == PrimitiveType.Modular && valid.Size.IsZero) ? valid
                 : this[slot].ValidType is not null && !modulus.IsZero ? new OperandType(PrimitiveType.Modular, modulus) : null;
             if(candidates[operand] is { } previous && !previous.Equals(candidate))
@@ -375,9 +377,14 @@ public sealed class OpCodeInfo
     }
 }
 
-public sealed class OpCodeOperandInfo(OperandType? validType, PrimitiveType? overrideType = null, PrimitiveType? alternativeType = null)
+public sealed class OpCodeOperandInfo(OperandType? validType, PrimitiveType? overrideType = null, params PrimitiveType[] alternativeTypes)
 {
     public PrimitiveType? OverrideType => overrideType;
     public OperandType? ValidType => validType;
-    public PrimitiveType? AlternativeType => alternativeType;
+    public ReadOnlySpan<PrimitiveType> AlternativeTypes => alternativeTypes;
+
+    public bool IsAlternative(PrimitiveType type)
+    {
+        return Array.IndexOf(alternativeTypes, type) >= 0;
+    }
 }

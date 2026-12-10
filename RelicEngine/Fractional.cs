@@ -87,6 +87,8 @@ public readonly struct Fractional : IEquatable<Fractional>, IComparable<Fraction
         return a >= b ? a : b;
     }
 
+    public bool IsZero => Value == 0;
+
     public int CompareTo(Fractional other)
     {
         return Value.CompareTo(other.Value);
