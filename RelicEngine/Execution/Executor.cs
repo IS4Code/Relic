@@ -211,14 +211,14 @@ public abstract class Executor(LogicalMemory memory)
         if(
             ReadNumber(operands[1], type) is { } argument1 &&
             ReadNumber(operands[2], type) is { } argument2 &&
-            Apply(opcode, type, argument1, argument2) is { } initial
+            Apply(opcode, destination.Type, argument1, argument2) is { } initial
         )
         {
             value = initial;
         }
         foreach(var operand in operands[3..])
         {
-            if(ReadNumber(operand, type) is { } argument && Apply(opcode, type, value, argument) is { } result)
+            if(ReadNumber(operand, type) is { } argument && Apply(opcode, destination.Type, value, argument) is { } result)
             {
                 value = result;
             }
@@ -277,6 +277,10 @@ public abstract class Executor(LogicalMemory memory)
 
     private Real? ApplyMixed(OpCode opcode, LogicalAddress destination, Real a, LogicalAddress operand)
     {
+        if(opcode is OpCode.Min or OpCode.Max)
+        {
+            return ReadMixed(operand, destination) is { } b ? Extremum(opcode, destination.Type, a, b) : null;
+        }
         if(ReadFractional(operand) is { } fraction)
         {
             return opcode switch {
@@ -286,8 +290,6 @@ public abstract class Executor(LogicalMemory memory)
                 OpCode.Mul => a * fraction,
                 OpCode.Div when !fraction.IsZero => a / fraction,
                 OpCode.Mod when !fraction.IsZero => a % fraction,
-                OpCode.Min => Real.Min(a, fraction),
-                OpCode.Max => Real.Max(a, fraction),
                 _ => null
             };
         }
@@ -301,8 +303,6 @@ public abstract class Executor(LogicalMemory memory)
             OpCode.Mul => a * number,
             OpCode.Div when !number.IsZero => a / number,
             OpCode.Mod when !number.IsZero => a % number,
-            OpCode.Min => Real.Min(a, number),
-            OpCode.Max => Real.Max(a, number),
             _ => null
         };
     }
@@ -511,7 +511,19 @@ public abstract class Executor(LogicalMemory memory)
         }
     }
 
-    private BigInteger? Apply(OpCode opcode, PrimitiveType type, BigInteger a, BigInteger b)
+    private static Real Extremum(OpCode opcode, OperandType type, Real a, Real b)
+    {
+        int order = type.PrimitiveType == PrimitiveType.Modular ? CompareModular(a, b, type.Size) : a.CompareTo(b);
+        return (opcode == OpCode.Min ? order <= 0 : order >= 0) ? a : b;
+    }
+
+    private static int CompareModular(Real a, Real b, BigInteger modulus)
+    {
+        int order = new Real(a.Whole.PositiveModulo(modulus), a.Fraction).CompareTo(new Real(b.Whole.PositiveModulo(modulus), b.Fraction));
+        return order != 0 ? order : a.CompareTo(b);
+    }
+
+    private BigInteger? Apply(OpCode opcode, OperandType type, BigInteger a, BigInteger b)
     {
         if(opcode is OpCode.Div or OpCode.Mod && b.IsZero)
         {
@@ -523,11 +535,10 @@ public abstract class Executor(LogicalMemory memory)
             OpCode.Mul => a * b,
             OpCode.Div => a / b,
             OpCode.Mod => a % b,
-            OpCode.Min => BigInteger.Min(a, b),
-            OpCode.Max => BigInteger.Max(a, b),
+            OpCode.Min or OpCode.Max => Extremum(opcode, type, a, b).Whole,
             _ => null
         };
-        return result is { } value ? Wrap(type, value) : null;
+        return result is { } value ? Wrap(type.PrimitiveType, value) : null;
     }
 
     private BigInteger? ReadNumber(LogicalAddress address, PrimitiveType type)

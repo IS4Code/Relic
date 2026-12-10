@@ -68,7 +68,7 @@ public sealed class OpCodeInfo
     static readonly OpCodeInfo[] addition = [.. Uniform(3, true, integer, modular, fractional), .. toModular, .. toInteger, .. toFractional];
     static readonly OpCodeInfo[] multiplication = [.. Uniform(3, true, integer, modular, fractional), new([fractional, integer, fractional], false), new([fractional, fractional, integer], false), .. toModular, .. toInteger, .. toFractional];
     static readonly OpCodeInfo[] division = [.. Uniform(3, true, integer, fractional), .. toInteger, .. toFractional];
-    static readonly OpCodeInfo[] extremum = [.. Uniform(3, true, integer, fractional), .. toInteger, .. toFractional];
+    static readonly OpCodeInfo[] extremum = [.. Uniform(3, true, integer, modular, fractional), .. toModular, .. toInteger, .. toFractional];
     static readonly OpCodeInfo[] unary = [.. Uniform(2, false, integer, modular), integerToModular, modularToInteger];
     static readonly OpCodeInfo[] negation = [.. Uniform(2, false, integer, modular, fractional), integerToModular, modularToInteger];
     static readonly OpCodeInfo[] absolute = [.. Uniform(2, false, integer), modularToInteger];
