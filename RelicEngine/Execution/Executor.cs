@@ -42,8 +42,13 @@ public abstract class Executor(LogicalMemory memory)
             case OpCode.Lea:
                 Lea(operands);
                 break;
+            case OpCode.Push or OpCode.Pop:
+                Push(opcode, operands);
+                break;
         }
     }
+
+    protected abstract void ResizeFrame(Typed<BigInteger> sizes);
 
     protected abstract void Call(Anchor target, ReadOnlySpan<LogicalAddress> arguments);
 
@@ -166,6 +171,19 @@ public abstract class Executor(LogicalMemory memory)
             return;
         }
         Memory.WriteNumber(destination, anchor.Extent[target.PrimitiveType]);
+    }
+
+    protected virtual void Push(OpCode opcode, ReadOnlySpan<LogicalAddress> operands)
+    {
+        Typed<BigInteger> sizes = default;
+        foreach(var operand in operands)
+        {
+            if(Memory.Read<BigInteger>(operand with { Type = PrimitiveType.Integer }) is { } size)
+            {
+                sizes[operand.PrimitiveType] += opcode == OpCode.Pop ? -size : size;
+            }
+        }
+        ResizeFrame(sizes);
     }
 
     protected virtual void Lea(ReadOnlySpan<LogicalAddress> operands)

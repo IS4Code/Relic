@@ -4,6 +4,8 @@ public enum OpCode
 {
     Nop,
     Call,
+    Push,
+    Pop,
 
     Add,
     Sub,

@@ -125,6 +125,34 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         Enter(target, PushArguments(target, arguments));
     }
 
+    protected override void ResizeFrame(Typed<BigInteger> sizes)
+    {
+        if(frame.Code is not { } code)
+        {
+            return;
+        }
+        var arguments = frame.Arguments ??= new(code.Left, []);
+        foreach(var (type, size) in sizes)
+        {
+            ResizeStack(arguments, type, size);
+        }
+    }
+
+    private void ResizeStack(Arguments arguments, PrimitiveType type, BigInteger size)
+    {
+        if(size.IsZero)
+        {
+            return;
+        }
+        var stack = arguments.Stack;
+        // Stack top is in the extent's direction
+        var sign = stack[type].Extent.Sign > 0 ? 1 : -1;
+        if(Memory.ResizeBy(new(stack, type, sign * size)))
+        {
+            arguments.PushedSize[type] += size;
+        }
+    }
+
     private void Enter(Anchor target, Arguments? arguments)
     {
         frame = new() { Code = target, Arguments = arguments };
@@ -164,20 +192,12 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         }
 
         var stack = target.Left;
-        Typed<BigInteger> pushed = default;
+        var arguments = new Arguments(stack, []);
         foreach(var (type, count) in counts)
         {
-            if(count.IsZero)
-            {
-                continue;
-            }
-            // Stack top is in the extent's direction
-            var sign = stack[type].Extent.Sign > 0 ? 1 : -1;
-            if(Memory.ResizeBy(new(stack, type, sign * count)))
-            {
-                pushed[type] = count;
-            }
+            ResizeStack(arguments, type, count);
         }
+        var pushed = arguments.PushedSize;
 
         var slots = new List<Argument>(values.Length);
         Typed<BigInteger> positions = default;
@@ -198,7 +218,7 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
             }
             slots.Add(new(sources[i], slot));
         }
-        return new(stack, pushed, slots.ToArray());
+        return arguments with { Values = slots.ToArray() };
     }
 
     private void PopArguments()
@@ -215,15 +235,10 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
                 slot.CopyTo(target);
             }
         }
-        var stack = current.Stack;
         foreach(var (type, count) in current.PushedSize)
         {
-            var block = stack[type];
-            var shrink = BigInteger.Min(count, block.Length);
-            if(!shrink.IsZero)
-            {
-                Memory.ResizeBy(new(stack, type, block.Extent.Sign < 0 ? shrink : -shrink));
-            }
+            // Same as pop
+            ResizeStack(current, type, -count);
         }
     }
 
@@ -320,7 +335,10 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
     }
 
     readonly record struct Argument(PhysicalAddress? Source, PhysicalAddress Slot);
-    sealed record Arguments(Anchor Stack, Typed<BigInteger> PushedSize, Argument[] Values);
+    sealed record Arguments(Anchor Stack, Argument[] Values)
+    {
+        public Typed<BigInteger> PushedSize;
+    }
 
     sealed class Repetition(Symbol target, BigInteger count, LogicalAddress[] operands, Repetition? outer)
     {

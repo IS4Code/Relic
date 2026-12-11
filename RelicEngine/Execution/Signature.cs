@@ -20,6 +20,7 @@ public sealed class Signature
     static readonly Parameter any = Parameter.Any;
     static readonly Parameter anchor = new(null, PrimitiveType.Symbolic);
     static readonly Parameter address = new(null) { DefaultType = PrimitiveType.Symbolic };
+    static readonly Parameter size = new(null, PrimitiveType.Integer);
 
     static readonly Signature[] none = { new([], false) };
     static readonly Signature[] unrestricted = { new([], false), new([any], true) };
@@ -50,6 +51,9 @@ public sealed class Signature
     static readonly Signature[] getDim = { new([integer, anchor], false) };
 
     static readonly Signature[] lea = { new([symbolic, integer, address], false) };
+
+    // Type selects the block
+    static readonly Signature[] stack = { new([size], true) };
 
     readonly Parameter[] operands;
 
@@ -127,6 +131,7 @@ public sealed class Signature
             OpCode.ReDim or OpCode.ReDimAdd or OpCode.ReDimSub => redim,
             OpCode.GetDim => getDim,
             OpCode.Lea => lea,
+            OpCode.Push or OpCode.Pop => stack,
             _ => Array.Empty<Signature>()
         }).AsSpan();
     }
