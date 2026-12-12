@@ -15,7 +15,10 @@ namespace RelicEngine.Assembler;
 partial class RelicAssembler
 {
     // lang=regex
-    const string atom = @"-?[\w.]+|'([^'\\]|\\.)+'|""([^""\\]|\\.)*""|\{([^{}'""/]|/(?!\*)|/\*[^*]*\*+([^/*][^*]*\*+)*/|'([^'\\]|\\.)+'|""([^""\\]|\\.)*"")*\}";
+    const string symbolName = @"(?>\$((?<bracket>\p{Ps})|(?<-bracket>\p{Pe})|[^\s\p{Cc}\p{Ps}\p{Pe},])+(?(bracket)(?!)))";
+
+    // lang=regex
+    const string atom = $@"-?[\w.]+|'([^'\\]|\\.)+'|""([^""\\]|\\.)*""|\{{([^{{}}'""/$]|/(?!\*)|/\*[^*]*\*+([^/*][^*]*\*+)*/|'([^'\\]|\\.)+'|""([^""\\]|\\.)*""|{symbolName})*\}}|{symbolName}";
 
     // Unspecified type must be captured as empty
     // lang=regex
@@ -202,6 +205,10 @@ partial class RelicAssembler
     private OperandType? GetKnownType(ReadOnlyMemory<char> operand, OperandType? suffix, PrimitiveType? overrideType)
     {
         operand = operand.Trim();
+        if(IsSymbolName(operand.Span))
+        {
+            return suffix ?? PrimitiveType.Symbolic;
+        }
         if(GetBlockItems(operand) is { } items)
         {
             if(items.Count == 0)
@@ -368,7 +375,7 @@ partial class RelicAssembler
     private OperandSource ParseOperandSource(ReadOnlyMemory<char> operand, OperandType type)
     {
         operand = operand.Trim();
-        if(indexingOperand.Match(operand) is not { Success: true } match)
+        if(IsSymbolName(operand.Span) || indexingOperand.Match(operand) is not { Success: true } match)
         {
             return Constant(operand, type);
         }
@@ -477,6 +484,17 @@ partial class RelicAssembler
         {
             return UseBinding(literal, type);
         }
+        if(IsSymbolName(span))
+        {
+            if(type != PrimitiveType.Symbolic)
+            {
+                throw new ArgumentException($"'{literal}' is not a valid {(PrimitiveType)type} literal.", nameof(literal));
+            }
+            var symbolic = activeAnchor!.SymbolicBlock;
+            ref var symbolIndex = ref anchorIndex[PrimitiveType.Symbolic];
+            symbolic.Write(symbolic.GetPhysicalIndex(symbolIndex++), SymbolParser.Parse(span.Slice(1)));
+            return OperandSource.SingleImmediate;
+        }
         if(GetBlockItems(literal) is { } items)
         {
             return ImmediateBlock(literal, items, type);
@@ -515,7 +533,7 @@ partial class RelicAssembler
 
     private static PrimitiveType DetectType(ReadOnlySpan<char> span)
     {
-        if(!span.IsEmpty && span[0] is '\'' or '"')
+        if(!span.IsEmpty && span[0] is '\'' or '"' or '$')
         {
             return PrimitiveType.Symbolic;
         }

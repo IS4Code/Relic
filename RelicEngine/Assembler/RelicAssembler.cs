@@ -1,5 +1,7 @@
 ﻿using System;
+using System.Buffers;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Numerics;
@@ -80,6 +82,8 @@ public partial class RelicAssembler
     // lang=regex
     const string ws = @"(\s|/\*[^*]*\*+([^/*][^*]*\*+)*/)*";
 
+    static readonly SearchValues<char> lineSpecials = SearchValues.Create("/'\"$");
+
     private ReadOnlyMemory<char> StripComments(ReadOnlyMemory<char> line)
     {
         var span = line.Span;
@@ -95,9 +99,15 @@ public partial class RelicAssembler
         }
 
         int start = 0;
-        while(span.Slice(start).IndexOfAny('/', '\'', '"') is var slashAt and not -1)
+        while(span.Slice(start).IndexOfAny(lineSpecials) is var slashAt and not -1)
         {
             slashAt += start;
+            if(span[slashAt] == '$')
+            {
+                // Skip symbol name
+                start = FindSymbolEnd(span, slashAt + 1);
+                continue;
+            }
             if(span[slashAt] is var quote and ('\'' or '"'))
             {
                 // Skip character or string literal
@@ -140,6 +150,40 @@ public partial class RelicAssembler
         }
 
         return line.Slice(span.Trim());
+    }
+
+    private static int FindSymbolEnd(ReadOnlySpan<char> span, int start)
+    {
+        int end = start;
+        int depth = 0;
+        for(int i = start; i < span.Length; i++)
+        {
+            var c = span[i];
+            var category = Char.GetUnicodeCategory(c);
+            if(Char.IsWhiteSpace(c) || c == ',' || category == UnicodeCategory.Control || (category == UnicodeCategory.ClosePunctuation && depth == 0))
+            {
+                break;
+            }
+            if(category == UnicodeCategory.OpenPunctuation)
+            {
+                depth++;
+            }
+            else if(category == UnicodeCategory.ClosePunctuation)
+            {
+                depth--;
+            }
+            if(depth == 0)
+            {
+                // Longest balanced name
+                end = i + 1;
+            }
+        }
+        return end;
+    }
+
+    private static bool IsSymbolName(ReadOnlySpan<char> span)
+    {
+        return span.Length > 1 && span[0] == '$' && FindSymbolEnd(span, 1) == span.Length;
     }
 
     private static int FindClosingQuote(ReadOnlySpan<char> span, int start, char quote)

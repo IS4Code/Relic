@@ -3,7 +3,6 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Text;
-using RelicEngine.Assembler;
 using RelicEngine.Execution;
 
 namespace RelicEngine;
@@ -12,7 +11,6 @@ public static class SymbolCache
 {
     public static readonly Table<Rune> Runes = new(static v => v);
     public static readonly Table<OpCode> OpCodes = new(static v => v);
-    public static readonly Table<string> ByAddress = new(static addr => SymbolParser.ParseObject(addr));
 
     public sealed class Table<T> where T : notnull
     {
