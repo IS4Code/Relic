@@ -9,7 +9,7 @@ using RelicEngine.Execution;
 
 namespace RelicEngine.Assembler;
 
-internal static class SymbolParser
+public static class SymbolFormatter
 {
     public static Symbol Parse(ReadOnlySpan<char> address)
     {

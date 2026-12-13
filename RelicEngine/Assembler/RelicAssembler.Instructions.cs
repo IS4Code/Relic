@@ -492,7 +492,7 @@ partial class RelicAssembler
             }
             var symbolic = activeAnchor!.SymbolicBlock;
             ref var symbolIndex = ref anchorIndex[PrimitiveType.Symbolic];
-            symbolic.Write(symbolic.GetPhysicalIndex(symbolIndex++), SymbolParser.Parse(span.Slice(1)));
+            symbolic.Write(symbolic.GetPhysicalIndex(symbolIndex++), SymbolFormatter.Parse(span.Slice(1)));
             return OperandSource.SingleImmediate;
         }
         if(GetBlockItems(literal) is { } items)
