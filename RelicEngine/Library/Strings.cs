@@ -3,6 +3,7 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
+using RelicEngine.Assembler;
 using RelicEngine.Execution;
 using RelicEngine.Memory;
 
@@ -32,10 +33,10 @@ public static class Strings
         Add(registry, "copy", [new([symbolic, symbolic], false), new([symbolic, symbolic, integer], false)], Copy);
         // append(dest, src)
         Add(registry, "append", [new([symbolic, symbolic], false)], Append);
-        // write(dest, x), decimal text
-        Add(registry, "write", [new([symbolic, integer], false), new([symbolic, modular], false), new([symbolic, fractional], false)], Write);
-        // x = parse(s), whole string as literal
-        Add(registry, "parse", [new([integer, symbolic], false), new([modular, symbolic], false), new([fractional, symbolic], false)], Parse);
+        // write(dest, x), text as printed
+        Add(registry, "write", [new([symbolic, integer], false), new([symbolic, modular], false), new([symbolic, fractional], false), new([symbolic, symbolic], false)], Write);
+        // x = parse(s), whole string as literal or symbol name
+        Add(registry, "parse", [new([integer, symbolic], false), new([modular, symbolic], false), new([fractional, symbolic], false), new([symbolic, symbolic], false)], Parse);
     }
 
     private static void Add(IDictionary<string, Symbol> registry, string name, ReadOnlySpan<Signature> signatures, SystemFunction.Handler handler)
@@ -157,6 +158,7 @@ public static class Strings
         var source = arguments[1];
         string? text = source.PrimitiveType switch {
             PrimitiveType.Fractional => memory.Read<Fractional>(source)?.ToString(),
+            PrimitiveType.Symbolic => memory.ReadTextOrName(source),
             _ => memory.ReadNumber(source, PrimitiveType.Integer)?.ToString(CultureInfo.InvariantCulture)
         };
         if(text is not null)
@@ -170,6 +172,14 @@ public static class Strings
         var memory = executor.Memory;
         var destination = arguments[0];
         var text = memory.ReadText(arguments[1]).AsSpan();
+        if(destination.PrimitiveType == PrimitiveType.Symbolic)
+        {
+            if(!text.IsEmpty && memory.Resolve<Symbol>(destination) is { } symbol)
+            {
+                symbol.Value = SymbolFormatter.Parse(text);
+            }
+            return;
+        }
         if(destination.PrimitiveType == PrimitiveType.Fractional)
         {
             if(Fractional.TryParse(text, out var fraction) && memory.Resolve<Fractional>(destination) is { } slot)

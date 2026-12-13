@@ -37,7 +37,7 @@ public class Program
             switch(argument.PrimitiveType)
             {
                 case PrimitiveType.Symbolic:
-                    Output.Write(memory.ReadText(argument));
+                    Output.Write(memory.ReadTextOrName(argument));
                     break;
                 case PrimitiveType.Integer or PrimitiveType.Modular:
                     if(memory.Read<BigInteger>(argument) is { } number)

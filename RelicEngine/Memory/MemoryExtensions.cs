@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
+using RelicEngine.Assembler;
 
 namespace RelicEngine.Memory;
 
@@ -107,6 +108,16 @@ public static class MemoryExtensions
             builder.Append(buffer[..rune.EncodeToUtf16(buffer)]);
         }
         return builder.ToString();
+    }
+
+    public static string? ReadTextOrName(this LogicalMemory memory, LogicalAddress start)
+    {
+        if(memory.Read<Symbol>(start) is not { } first)
+        {
+            return null;
+        }
+        // Rune or terminator starts a string
+        return first.Value is null or Rune ? memory.ReadText(start) : SymbolFormatter.ToString(first);
     }
 
     public static void WriteRunes(this LogicalMemory memory, LogicalAddress start, IReadOnlyList<Rune> runes)
