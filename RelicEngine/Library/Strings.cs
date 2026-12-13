@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Buffers;
-using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
 using RelicEngine.Assembler;
@@ -9,39 +8,34 @@ using RelicEngine.Memory;
 
 namespace RelicEngine.Library;
 
-public static class Strings
+public sealed class Strings : Namespace
 {
-    public const string Namespace = "str";
-
     static readonly Signature.Parameter integer = Signature.Parameter.Integer;
     static readonly Signature.Parameter modular = Signature.Parameter.Modular;
     static readonly Signature.Parameter fractional = Signature.Parameter.Fractional;
     static readonly Signature.Parameter symbolic = Signature.Parameter.Symbolic;
     static readonly Signature.Parameter boolean = new(new OperandType(PrimitiveType.Modular, 2));
 
-    public static void Register(IDictionary<string, Symbol> registry)
+    public static Strings Instance { get; } = new();
+
+    private Strings() : base("str")
     {
         // n = length(s)
-        Add(registry, "length", [new([integer, symbolic], false)], Length);
+        Add("length", [new([integer, symbolic], false)], Length);
         // r = compare(a, b), -1/0/1 by rune value
-        Add(registry, "compare", [new([integer, symbolic, symbolic], false)], Compare);
+        Add("compare", [new([integer, symbolic, symbolic], false)], Compare);
         // r = equals(a, b)
-        Add(registry, "equals", [new([boolean, symbolic, symbolic], false)], EqualTo);
+        Add("equals", [new([boolean, symbolic, symbolic], false)], EqualTo);
         // i = find(s, part), -1 if absent
-        Add(registry, "find", [new([integer, symbolic, symbolic], false)], Find);
+        Add("find", [new([integer, symbolic, symbolic], false)], Find);
         // copy(dest, src[, n]), at most n runes
-        Add(registry, "copy", [new([symbolic, symbolic], false), new([symbolic, symbolic, integer], false)], Copy);
+        Add("copy", [new([symbolic, symbolic], false), new([symbolic, symbolic, integer], false)], Copy);
         // append(dest, src)
-        Add(registry, "append", [new([symbolic, symbolic], false)], Append);
+        Add("append", [new([symbolic, symbolic], false)], Append);
         // write(dest, x), text as printed
-        Add(registry, "write", [new([symbolic, integer], false), new([symbolic, modular], false), new([symbolic, fractional], false), new([symbolic, symbolic], false)], Write);
+        Add("write", [new([symbolic, integer], false), new([symbolic, modular], false), new([symbolic, fractional], false), new([symbolic, symbolic], false)], Write);
         // x = parse(s), whole string as literal or symbol name
-        Add(registry, "parse", [new([integer, symbolic], false), new([modular, symbolic], false), new([fractional, symbolic], false), new([symbolic, symbolic], false)], Parse);
-    }
-
-    private static void Add(IDictionary<string, Symbol> registry, string name, ReadOnlySpan<Signature> signatures, SystemFunction.Handler handler)
-    {
-        registry[$"{Namespace}.{name}"] = new(SystemFunction.Create(signatures, handler));
+        Add("parse", [new([integer, symbolic], false), new([modular, symbolic], false), new([fractional, symbolic], false), new([symbolic, symbolic], false)], Parse);
     }
 
     private static void CopyRunes(LogicalMemory memory, LogicalAddress destination, LogicalAddress source, BigInteger count)

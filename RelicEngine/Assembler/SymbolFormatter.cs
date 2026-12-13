@@ -6,6 +6,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using RelicEngine.Execution;
+using RelicEngine.Library;
 
 namespace RelicEngine.Assembler;
 
@@ -23,6 +24,13 @@ public static class SymbolFormatter
                     if(Int32.TryParse(local, NumberStyles.None, CultureInfo.InvariantCulture, out var code) && Rune.TryCreate(code, out var rune))
                     {
                         return SymbolCache.Runes[rune];
+                    }
+                    break;
+                case 'f':
+                case 'F':
+                    if(Namespace.TryGetFunction(local.ToString(), out var function))
+                    {
+                        return new(function);
                     }
                     break;
                 case 'i':
@@ -53,6 +61,8 @@ public static class SymbolFormatter
             case Instruction instruction:
                 var builder = new StringBuilder();
                 return TryFormatInstruction(builder, instruction) ? builder.ToString() : null;
+            case SystemFunction function when function.Name is { } name && Namespace.TryGetFunction(name, out var found) && found == function:
+                return "f:" + name;
             case Unknown unknown:
                 return unknown.Address;
         }

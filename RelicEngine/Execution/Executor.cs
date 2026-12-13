@@ -1,4 +1,5 @@
 ﻿using System;
+using System.IO;
 using System.Numerics;
 using RelicEngine.Memory;
 
@@ -7,6 +8,8 @@ namespace RelicEngine.Execution;
 public abstract class Executor(LogicalMemory memory)
 {
     public LogicalMemory Memory => memory;
+
+    public TextWriter Output { get; set; } = Console.Out;
 
     public void Execute(OpCode opcode, ReadOnlySpan<LogicalAddress> operands)
     {

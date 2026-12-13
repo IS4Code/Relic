@@ -1,9 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Globalization;
-using System.IO;
-using System.Numerics;
-using System.Text;
 using RelicEngine.Execution;
 using RelicEngine.Library;
 using RelicEngine.Memory;
@@ -15,42 +11,20 @@ public class Program
     public LogicalMemory Memory { get; } = new();
     public Anchor? EntryPoint => SymbolRegistry.TryGetValue("main", out var mainSym) ? mainSym.Value as Anchor : null;
     public Dictionary<string, Symbol> SymbolRegistry { get; } = new();
-    public TextWriter Output { get; set; } = Console.Out;
 
     public Program()
     {
         SymbolRegistry["null"] = Symbol.Null;
-        SymbolRegistry["print"] = new(SystemFunction.Create(Print));
         foreach(var opCode in Enum.GetValues<OpCode>())
         {
             // Intrinsics
             SymbolRegistry[opCode.ToString().ToLowerInvariant()] = SymbolCache.OpCodes[opCode];
         }
-        Strings.Register(SymbolRegistry);
-    }
-
-    private void Print(ReadOnlySpan<LogicalAddress> arguments, int overload, Executor executor)
-    {
-        var memory = executor.Memory;
-        foreach(var argument in arguments)
+        foreach(var ns in Namespace.All.Values)
         {
-            switch(argument.PrimitiveType)
+            foreach(var function in ns.Functions.Values)
             {
-                case PrimitiveType.Symbolic:
-                    Output.Write(memory.ReadTextOrName(argument));
-                    break;
-                case PrimitiveType.Integer or PrimitiveType.Modular:
-                    if(memory.Read<BigInteger>(argument) is { } number)
-                    {
-                        Output.Write(number.ToString(CultureInfo.InvariantCulture));
-                    }
-                    break;
-                case PrimitiveType.Fractional:
-                    if(memory.Read<Fractional>(argument) is { } fraction)
-                    {
-                        Output.Write(fraction.ToString(null, CultureInfo.InvariantCulture));
-                    }
-                    break;
+                SymbolRegistry[function.Name] = new(function);
             }
         }
     }
