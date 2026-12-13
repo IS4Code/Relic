@@ -117,12 +117,85 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
 
     protected override void Call(Anchor target, ReadOnlySpan<LogicalAddress> arguments)
     {
-        // Ignore returning frames (from tail call)
-        if(frame is not ({ Code: null } or { Returning: true, Arguments: null, Repetition: null }))
+        // Resolve before changing the memory
+        var sources = new PhysicalAddress?[arguments.Length];
+        for(int i = 0; i < arguments.Length; i++)
+        {
+            sources[i] = Memory.Resolve(arguments[i]);
+        }
+        if(frame is { Code: not null, Returning: true, Repetition: null } && (frame.Arguments is null || arguments.Length > 0))
+        {
+            // Tail call replaces the frame
+            if(frame.Arguments is { } current)
+            {
+                // Swap/forward arguments
+                var values = Snapshot(arguments, sources);
+                Forward(current, sources);
+                PopArguments();
+                DropPopped(current, arguments, sources);
+                Enter(target, PushArguments(target, arguments, sources, values));
+                return;
+            }
+        }
+        else if(frame.Code is not null)
         {
             callStack.Add(frame);
         }
-        Enter(target, PushArguments(target, arguments));
+        Enter(target, PushArguments(target, arguments, sources, sources));
+    }
+
+    readonly Anchor argumentsSnapshot = new LogicalMemory().AddAnchor();
+    private PhysicalAddress?[] Snapshot(ReadOnlySpan<LogicalAddress> arguments, PhysicalAddress?[] sources)
+    {
+        var values = new PhysicalAddress?[sources.Length];
+        for(int i = 0; i < sources.Length; i++)
+        {
+            if(sources[i] is { } source)
+            {
+                var copy = new PhysicalAddress(argumentsSnapshot[arguments[i].PrimitiveType], i);
+                source.CopyTo(copy);
+                values[i] = copy;
+            }
+        }
+        return values;
+    }
+
+    private static void Forward(Arguments current, PhysicalAddress?[] sources)
+    {
+        for(int i = 0; i < sources.Length; i++)
+        {
+            if(sources[i] is not { } source)
+            {
+                continue;
+            }
+            foreach(var argument in current.Values)
+            {
+                if(argument.Slot == source)
+                {
+                    // Results go to the caller's source
+                    sources[i] = argument.Source;
+                    break;
+                }
+            }
+        }
+    }
+
+    private static void DropPopped(Arguments current, ReadOnlySpan<LogicalAddress> arguments, PhysicalAddress?[] sources)
+    {
+        for(int i = 0; i < sources.Length; i++)
+        {
+            if(sources[i] is not { } source)
+            {
+                continue;
+            }
+            var block = current.Stack[arguments[i].PrimitiveType];
+            var extent = block.Extent;
+            if(source.Block == block && (source.Index < BigInteger.Min(extent, 0) || source.Index >= BigInteger.Max(extent, 0)))
+            {
+                // Was in the dropped frame
+                sources[i] = null;
+            }
+        }
     }
 
     protected override void ResizeFrame(Typed<BigInteger> sizes)
@@ -176,19 +249,16 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         while(frame is { Returning: true, Repetition: null });
     }
 
-    private Arguments? PushArguments(Anchor target, ReadOnlySpan<LogicalAddress> values)
+    private Arguments? PushArguments(Anchor target, ReadOnlySpan<LogicalAddress> values, PhysicalAddress?[] sources, PhysicalAddress?[] copies)
     {
         if(values.IsEmpty)
         {
             return null;
         }
-        // Resolve before changing the memory
-        var sources = new PhysicalAddress?[values.Length];
         Typed<BigInteger> counts = default;
-        for(int i = 0; i < values.Length; i++)
+        foreach(var value in values)
         {
-            sources[i] = Memory.Resolve(values[i]);
-            counts[values[i].PrimitiveType]++;
+            counts[value.PrimitiveType]++;
         }
 
         var stack = target.Left;
@@ -212,9 +282,9 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
             {
                 continue;
             }
-            if(sources[i] is { } source)
+            if(copies[i] is { } copy)
             {
-                source.CopyTo(slot);
+                copy.CopyTo(slot);
             }
             slots.Add(new(sources[i], slot));
         }
