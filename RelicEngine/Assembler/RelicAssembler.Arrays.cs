@@ -98,7 +98,7 @@ partial class RelicAssembler
             }
         }
         // Constants are appended to the array
-        if(indexingOperand.IsMatch(operandText.Span))
+        if(!IsSymbolName(operandText.Span.Trim()) && indexingOperand.IsMatch(operandText.Span))
         {
             throw new ArgumentException($"'{operandText}' is not a constant value.", nameof(operandText));
         }

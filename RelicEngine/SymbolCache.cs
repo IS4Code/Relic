@@ -11,6 +11,7 @@ public static class SymbolCache
 {
     public static readonly Table<Rune> Runes = new(static v => v);
     public static readonly Table<OpCode> OpCodes = new(static v => v);
+    public static readonly Table<Instruction> Instructions = new(static v => v with { });
 
     public sealed class Table<T> where T : notnull
     {

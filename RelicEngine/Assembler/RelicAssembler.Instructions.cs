@@ -15,7 +15,7 @@ namespace RelicEngine.Assembler;
 partial class RelicAssembler
 {
     // lang=regex
-    const string symbolName = @"(?>\$((?<bracket>\p{Ps})|(?<-bracket>\p{Pe})|[^\s\p{Cc}\p{Ps}\p{Pe},])+(?(bracket)(?!)))";
+    const string symbolName = @"(?>\$((?<bracket>\p{Ps})|(?<-bracket>\p{Pe})|(?(bracket),|(?!))|[^\s\p{Cc}\p{Ps}\p{Pe},])+(?(bracket)(?!)))";
 
     // lang=regex
     const string atom = $@"-?[\w.]+|'([^'\\]|\\.)+'|""([^""\\]|\\.)*""|\{{([^{{}}'""/$]|/(?!\*)|/\*[^*]*\*+([^/*][^*]*\*+)*/|'([^'\\]|\\.)+'|""([^""\\]|\\.)*""|{symbolName})*\}}|{symbolName}";
@@ -189,11 +189,11 @@ partial class RelicAssembler
             operands.Add(new(type, ParseOperandSource(operandText, valueType)));
         }
 
-        anchor.SymbolicBlock.Write(instructionSlot, new(new Instruction(
+        anchor.SymbolicBlock.Write(instructionSlot, SymbolCache.Instructions[new Instruction(
             code,
             new(CollectionsMarshal.AsSpan(operands)),
             flags
-        )));
+        )]);
     }
 
     private OperandDefinition ParseOperandDefinition(ReadOnlyMemory<char> operandText, ReadOnlyMemory<char> typeText)
@@ -464,7 +464,7 @@ partial class RelicAssembler
         int count = 0;
         foreach(var (itemText, _) in items)
         {
-            if(indexingOperand.IsMatch(itemText.Span))
+            if(!IsSymbolName(itemText.Span.Trim()) && indexingOperand.IsMatch(itemText.Span))
             {
                 throw new ArgumentException($"'{itemText}' in '{operand}' is not a constant value.", nameof(operand));
             }

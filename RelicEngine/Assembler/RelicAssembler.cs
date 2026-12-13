@@ -160,7 +160,7 @@ public partial class RelicAssembler
         {
             var c = span[i];
             var category = Char.GetUnicodeCategory(c);
-            if(Char.IsWhiteSpace(c) || c == ',' || category == UnicodeCategory.Control || (category == UnicodeCategory.ClosePunctuation && depth == 0))
+            if(Char.IsWhiteSpace(c) || (c == ',' && depth == 0) || category == UnicodeCategory.Control || (category == UnicodeCategory.ClosePunctuation && depth == 0))
             {
                 break;
             }
