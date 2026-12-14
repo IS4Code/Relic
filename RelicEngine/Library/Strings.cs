@@ -59,7 +59,7 @@ public sealed class Strings : Namespace
     private static void Length(ReadOnlySpan<LogicalAddress> arguments, int overload, Executor executor)
     {
         var memory = executor.Memory;
-        memory.WriteNumber(arguments[0], memory.ReadRunes(arguments[1]).Length);
+        executor.WriteNumber(arguments[0], memory.ReadRunes(arguments[1]).Length);
     }
 
     private static int CompareRunes(ReadOnlySequence<Symbol> a, ReadOnlySequence<Symbol> b)
@@ -97,14 +97,14 @@ public sealed class Strings : Namespace
     private static void Compare(ReadOnlySpan<LogicalAddress> arguments, int overload, Executor executor)
     {
         var memory = executor.Memory;
-        memory.WriteNumber(arguments[0], CompareRunes(memory.ReadRunes(arguments[1]), memory.ReadRunes(arguments[2])));
+        executor.WriteNumber(arguments[0], CompareRunes(memory.ReadRunes(arguments[1]), memory.ReadRunes(arguments[2])));
     }
 
     private static void EqualTo(ReadOnlySpan<LogicalAddress> arguments, int overload, Executor executor)
     {
         var memory = executor.Memory;
         var (a, b) = (memory.ReadRunes(arguments[1]), memory.ReadRunes(arguments[2]));
-        memory.WriteNumber(arguments[0], a.Length == b.Length && CompareRunes(a, b) == 0 ? 1 : 0);
+        executor.WriteNumber(arguments[0], a.Length == b.Length && CompareRunes(a, b) == 0 ? 1 : 0);
     }
 
     private static void Find(ReadOnlySpan<LogicalAddress> arguments, int overload, Executor executor)
@@ -116,11 +116,11 @@ public sealed class Strings : Namespace
         {
             if(StartsWith(text.Slice(i), part))
             {
-                memory.WriteNumber(arguments[0], i);
+                executor.WriteNumber(arguments[0], i);
                 return;
             }
         }
-        memory.WriteNumber(arguments[0], -1);
+        executor.WriteNumber(arguments[0], -1);
     }
 
     private static void Copy(ReadOnlySpan<LogicalAddress> arguments, int overload, Executor executor)
@@ -185,7 +185,7 @@ public sealed class Strings : Namespace
         bool negative = text.StartsWith("-", StringComparison.Ordinal);
         if(BigInteger.TryParse(negative ? text[1..] : text, NumberStyles.None, CultureInfo.InvariantCulture, out var value))
         {
-            memory.WriteNumber(destination, negative ? -value : value);
+            executor.WriteNumber(destination, negative ? -value : value);
         }
     }
 }

@@ -25,7 +25,7 @@ public static class MemoryExtensions
         value = memory.Wrap(type, value);
         switch(type)
         {
-            case PrimitiveType.Integer when memory.IntegerInBounds(value):
+            case PrimitiveType.Integer:
             case PrimitiveType.Modular:
                 if(memory.Resolve<BigInteger>(address) is { } integer)
                 {

@@ -17,10 +17,6 @@ public abstract class Block(Anchor anchor)
 
     public bool Resize(BigInteger extent)
     {
-        if(!anchor.Memory.IntegerInBounds(extent))
-        {
-            return false;
-        }
         Extent = extent;
         return true;
     }

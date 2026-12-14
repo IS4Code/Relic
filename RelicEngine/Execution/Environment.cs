@@ -1,0 +1,119 @@
+﻿using System;
+using System.IO;
+using System.Numerics;
+using RelicEngine.Memory;
+
+namespace RelicEngine.Execution;
+
+public abstract class Environment(LogicalMemory memory)
+{
+    public LogicalMemory Memory => memory;
+
+    public TextWriter Output { get; set; } = Console.Out;
+
+    public BigInteger? CyclesLimit { get; set; }
+    public BigInteger? MemoryLimit { get; set; }
+    public BigInteger? CallsLimit { get; set; }
+    public BigInteger? IntegerLimit { get; set; }
+
+    public BigInteger Cycles { get; private set; }
+
+    public LimitAction DefaultLimitAction { get; set; } = LimitAction.Ignore;
+
+    public event LimitHandler? LimitExceeded;
+
+    public void ResetCycles()
+    {
+        Cycles = BigInteger.Zero;
+    }
+
+    public BigInteger? GetLimit(Resource resource)
+    {
+        return resource switch {
+            Resource.Cycles => CyclesLimit,
+            Resource.Memory => MemoryLimit,
+            Resource.Calls => CallsLimit,
+            Resource.IntegerBits => IntegerLimit,
+            _ => null
+        };
+    }
+
+    protected abstract void Defer(Exception exception);
+
+    protected bool Acquire(Resource resource, BigInteger required)
+    {
+        if(GetLimit(resource) is not { } limit || required <= limit)
+        {
+            return true;
+        }
+        var action = DefaultLimitAction;
+        try
+        {
+            LimitExceeded?.Invoke(this, resource, required, ref action);
+        }
+        catch(Exception e)
+        {
+            if(action == LimitAction.Abort)
+            {
+                throw;
+            }
+            Defer(e);
+        }
+        return action switch {
+            LimitAction.Permit => true,
+            LimitAction.Ignore => false,
+            _ => throw new InstructionAbortedException()
+        };
+    }
+
+    protected bool NextCycle()
+    {
+        if(!Acquire(Resource.Cycles, Cycles + 1))
+        {
+            return false;
+        }
+        Cycles++;
+        return true;
+    }
+
+    protected bool ResizeBlock(LogicalAddress address, bool relative)
+    {
+        if(address.Anchor is not { } anchor || anchor.Memory != Memory)
+        {
+            return false;
+        }
+        var block = anchor.GetBlock(address);
+        var extent = relative ? block.Extent + address.Index : address.Index;
+        var growth = BigInteger.Abs(extent) - block.Length;
+        if(growth.Sign >= 0 && !Acquire(Resource.IntegerBits, extent.GetBitLength()))
+        {
+            return false;
+        }
+        if(growth.Sign > 0)
+        {
+            var size = BigInteger.Zero;
+            foreach(var (_, length) in Memory.Size)
+            {
+                size += length;
+            }
+            if(!Acquire(Resource.Memory, size + growth))
+            {
+                return false;
+            }
+        }
+        return Memory.Resize(address with { Index = extent });
+    }
+
+    public void WriteNumber(LogicalAddress address, BigInteger value)
+    {
+        if(address.PrimitiveType == PrimitiveType.Integer && IntegerLimit is { } limit)
+        {
+            var bits = value.GetBitLength();
+            if(bits > limit && Memory.Resolve(address) is not null && !Acquire(Resource.IntegerBits, bits))
+            {
+                return;
+            }
+        }
+        Memory.WriteNumber(address, value);
+    }
+}

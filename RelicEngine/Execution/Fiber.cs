@@ -8,82 +8,165 @@ namespace RelicEngine.Execution;
 
 public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
 {
-    // TODO Limit size
     readonly List<Frame> callStack = new();
     Frame frame;
     // Count of entered functions
     long entered;
+    bool modulusChecked;
+
+    public int CallDepth => callStack.Count;
 
     readonly List<LogicalAddress> operandsBuffer = new(4);
     public void Run()
     {
         if(frame.Code is null)
         {
+            if(!CheckModulus())
+            {
+                ThrowDeferred();
+                return;
+            }
             // First execution - start at entry point
             Enter(entryPoint, null);
         }
         while(frame.Code is { } current)
         {
-            if(frame.Repetition is not null)
+            try
             {
-                // Returned from a repeated call
-                Resume();
-                continue;
-            }
-            if(Memory.Read<Symbol>(new(current, PrimitiveType.Symbolic, frame.CodeIndex.Symbolic++)) is not { } instructionSymbol)
-            {
-                // TODO Singularity
-                return;
-            }
-            if(instructionSymbol.Value is not Instruction instruction)
-            {
-                // Unrecognized
-                continue;
-            }
-
-            operandsBuffer.Clear();
-            var operandDefinitions = instruction.Operands;
-            int operandsStart = instruction.Conditional ? 1 : 0;
-            if(instruction.Overload is not { } info)
-            {
-                // Invalid - skip all operands
-                SkipOperands(instruction, 0, null);
-                continue;
-            }
-            if(instruction.Conditional)
-            {
-                var conditionAddress = ReadOperand(operandDefinitions[0]);
-                if(Memory.Read<BigInteger>(conditionAddress) is not { } condition || condition.IsEven)
+                if(!StepInstruction(current))
                 {
-                    // Disabled - skip remaining operands
-                    SkipOperands(instruction, 1, info);
-                    continue;
+                    break;
                 }
             }
-
-            for(int i = operandsStart; i < operandDefinitions.Count; i++)
+            catch(Exception e)
             {
-                var definition = operandDefinitions[i];
-                var address = info[Signature.GetOperandIndex(instruction, i - operandsStart)].OverrideType is { } overridden
-                    ? ReadOperand(definition with { Type = overridden }) with { Type = definition.Type }
-                    : ReadOperand(definition);
-                operandsBuffer.Add(address);
-                if(i == operandsStart && instruction.Reflexive)
+                Abort();
+                if(e is not InstructionAbortedException)
                 {
-                    // Duplicate first operand
-                    operandsBuffer.Add(address);
+                    Defer(e);
+                    ThrowDeferred();
                 }
-            }
-
-            frame.Returning = instruction.Returning;
-            var before = entered;
-            Execute(instruction.OpCode, CollectionsMarshal.AsSpan(operandsBuffer));
-            if(entered == before)
-            {
-                // Still the same function
-                Resume();
             }
         }
+        ThrowDeferred();
+    }
+
+    private bool CheckModulus()
+    {
+        if(modulusChecked)
+        {
+            return true;
+        }
+        try
+        {
+            Acquire(Resource.IntegerBits, (Memory.CommonModulus - 1).GetBitLength());
+        }
+        catch(InstructionAbortedException)
+        {
+            return false;
+        }
+        modulusChecked = true;
+        return true;
+    }
+
+    private void Abort()
+    {
+        // Pending repetitions belong to the aborted instruction
+        frame.Repetition = null;
+        if(frame.Returning)
+        {
+            Return();
+        }
+    }
+
+    private bool StepInstruction(Anchor current)
+    {
+        if(frame.Repetition is not null)
+        {
+            // Returned from a repeated call
+            Resume();
+            return true;
+        }
+        if(frame.CodeIndex.Symbolic >= current.SymbolicBlock.Length && !Memory.Size.Symbolic.IsZero)
+        {
+            FallThrough(current);
+            return true;
+        }
+        if(Memory.Read<Symbol>(new(current, PrimitiveType.Symbolic, frame.CodeIndex.Symbolic++)) is not { } instructionSymbol)
+        {
+            // TODO Singularity
+            return false;
+        }
+        if(instructionSymbol.Value is not Instruction instruction)
+        {
+            // Unrecognized
+            return true;
+        }
+
+        operandsBuffer.Clear();
+        var operandDefinitions = instruction.Operands;
+        int operandsStart = instruction.Conditional ? 1 : 0;
+        if(instruction.Overload is not { } info)
+        {
+            // Invalid - skip all operands
+            SkipOperands(instruction, 0, null);
+            return true;
+        }
+        if(instruction.Conditional)
+        {
+            var conditionAddress = ReadOperand(operandDefinitions[0]);
+            if(Memory.Read<BigInteger>(conditionAddress) is not { } condition || condition.IsEven)
+            {
+                // Disabled - skip remaining operands
+                SkipOperands(instruction, 1, info);
+                return true;
+            }
+        }
+
+        for(int i = operandsStart; i < operandDefinitions.Count; i++)
+        {
+            var definition = operandDefinitions[i];
+            var address = info[Signature.GetOperandIndex(instruction, i - operandsStart)].OverrideType is { } overridden
+                ? ReadOperand(definition with { Type = overridden }) with { Type = definition.Type }
+                : ReadOperand(definition);
+            operandsBuffer.Add(address);
+            if(i == operandsStart && instruction.Reflexive)
+            {
+                // Duplicate first operand
+                operandsBuffer.Add(address);
+            }
+        }
+
+        frame.Returning = instruction.Returning;
+        var before = entered;
+        Dispatch(instruction.OpCode, CollectionsMarshal.AsSpan(operandsBuffer));
+        if(entered == before)
+        {
+            // Still the same function
+            Resume();
+        }
+        return true;
+    }
+
+    private void FallThrough(Anchor current)
+    {
+        // Enters the next anchor
+        frame.Returning = true;
+        if(!NextCycle())
+        {
+            Return();
+            return;
+        }
+        frame.Returning = false;
+        while(frame.CodeIndex.Symbolic >= current.SymbolicBlock.Length)
+        {
+            foreach(var (type, length) in current.Length)
+            {
+                frame.CodeIndex[type] -= length;
+            }
+            current = current.Right;
+        }
+        frame.Code = current;
     }
 
     protected override void Repeat(Symbol target, BigInteger count, ReadOnlySpan<LogicalAddress> operands)
@@ -139,7 +222,14 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         }
         else if(frame.Code is not null)
         {
+            if(!Acquire(Resource.Calls, callStack.Count + 1))
+            {
+                return;
+            }
+            var pushed = PushArguments(target, arguments, sources, sources);
             callStack.Add(frame);
+            Enter(target, pushed);
+            return;
         }
         Enter(target, PushArguments(target, arguments, sources, sources));
     }
@@ -211,7 +301,7 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         }
     }
 
-    private void ResizeStack(Arguments arguments, PrimitiveType type, BigInteger size)
+    private void ResizeStack(Arguments arguments, PrimitiveType type, BigInteger size, bool limited = true)
     {
         if(size.IsZero)
         {
@@ -220,7 +310,8 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         var stack = arguments.Stack;
         // Stack top is in the extent's direction
         var sign = stack[type].Extent.Sign > 0 ? 1 : -1;
-        if(Memory.ResizeBy(new(stack, type, sign * size)))
+        var address = new LogicalAddress(stack, type, sign * size);
+        if(limited ? ResizeBlock(address, true) : Memory.ResizeBy(address))
         {
             arguments.PushedSize[type] += size;
         }
@@ -278,6 +369,7 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
             var block = stack[type];
             // First argument is at the stack top
             var index = block.Extent.Sign < 0 ? position : block.Length - 1 - position;
+            // TODO Partially pushed arguments?
             if(pushed[type].IsZero || Memory.Resolve(new LogicalAddress(stack, type, index)) is not { } slot)
             {
                 continue;
@@ -307,8 +399,8 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         }
         foreach(var (type, count) in current.PushedSize)
         {
-            // Same as pop
-            ResizeStack(current, type, -count);
+            // Same as pop, without limits
+            ResizeStack(current, type, -count, false);
         }
     }
 

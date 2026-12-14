@@ -1,17 +1,29 @@
 ﻿using System;
-using System.IO;
+using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.ExceptionServices;
 using RelicEngine.Memory;
 
 namespace RelicEngine.Execution;
 
-public abstract class Executor(LogicalMemory memory)
+public abstract class Executor(LogicalMemory memory) : Environment(memory)
 {
-    public LogicalMemory Memory => memory;
-
-    public TextWriter Output { get; set; } = Console.Out;
+    List<ExceptionDispatchInfo>? deferredExceptions;
 
     public void Execute(OpCode opcode, ReadOnlySpan<LogicalAddress> operands)
+    {
+        try
+        {
+            Dispatch(opcode, operands);
+        }
+        catch(InstructionAbortedException)
+        {
+            // Aborted by a resource constraint
+        }
+        ThrowDeferred();
+    }
+
+    protected void Dispatch(OpCode opcode, ReadOnlySpan<LogicalAddress> operands)
     {
         switch(opcode)
         {
@@ -51,6 +63,30 @@ public abstract class Executor(LogicalMemory memory)
         }
     }
 
+    protected override void Defer(Exception exception)
+    {
+        (deferredExceptions ??= new()).Add(ExceptionDispatchInfo.Capture(exception));
+    }
+
+    protected void ThrowDeferred()
+    {
+        if(deferredExceptions is not { } list)
+        {
+            return;
+        }
+        deferredExceptions = null;
+        if(list.Count == 1)
+        {
+            list[0].Throw();
+        }
+        var exceptions = new Exception[list.Count];
+        for(int i = 0; i < list.Count; i++)
+        {
+            exceptions[i] = list[i].SourceException;
+        }
+        throw new AggregateException(exceptions);
+    }
+
     protected abstract void ResizeFrame(Typed<BigInteger> sizes);
 
     protected abstract void Call(Anchor target, ReadOnlySpan<LogicalAddress> arguments);
@@ -76,16 +112,19 @@ public abstract class Executor(LogicalMemory memory)
         switch(target.Value)
         {
             case Anchor anchor:
-                Call(anchor, arguments);
+                if(NextCycle())
+                {
+                    Call(anchor, arguments);
+                }
                 break;
             case OpCode intrinsic:
-                if(Signature.IsValid(intrinsic, arguments))
+                if(Signature.IsValid(intrinsic, arguments) && NextCycle())
                 {
-                    Execute(intrinsic, arguments);
+                    Dispatch(intrinsic, arguments);
                 }
                 break;
             case SystemFunction function:
-                if(Signature.Match(function.Signatures, arguments) is var overload and >= 0)
+                if(Signature.Match(function.Signatures, arguments) is var overload and >= 0 && NextCycle())
                 {
                     SystemCall(target, function, overload, arguments);
                 }
@@ -173,7 +212,7 @@ public abstract class Executor(LogicalMemory memory)
         {
             return;
         }
-        Memory.WriteNumber(destination, anchor.Extent[target.PrimitiveType]);
+        WriteNumber(destination, anchor.Extent[target.PrimitiveType]);
     }
 
     protected virtual void Push(OpCode opcode, ReadOnlySpan<LogicalAddress> operands)
@@ -205,7 +244,7 @@ public abstract class Executor(LogicalMemory memory)
         {
             target.Value = new(anchor);
         }
-        Memory.WriteNumber(indexDestination, source.Index);
+        WriteNumber(indexDestination, source.Index);
     }
 
     protected virtual void ReDim(OpCode opcode, ReadOnlySpan<LogicalAddress> operands)
@@ -226,13 +265,13 @@ public abstract class Executor(LogicalMemory memory)
         switch(opcode)
         {
             case OpCode.ReDim:
-                Memory.Resize(new(anchor, target.Type, value));
+                ResizeBlock(new(anchor, target.Type, value), false);
                 break;
             case OpCode.ReDimAdd:
-                Memory.ResizeBy(new(anchor, target.Type, value));
+                ResizeBlock(new(anchor, target.Type, value), true);
                 break;
             case OpCode.ReDimSub:
-                Memory.ResizeBy(new(anchor, target.Type, -value));
+                ResizeBlock(new(anchor, target.Type, -value), true);
                 break;
         }
     }
@@ -269,7 +308,7 @@ public abstract class Executor(LogicalMemory memory)
                 value = result;
             }
         }
-        Memory.WriteNumber(destination, value);
+        WriteNumber(destination, value);
     }
 
     private static bool HasFractional(ReadOnlySpan<LogicalAddress> operands)
@@ -308,7 +347,7 @@ public abstract class Executor(LogicalMemory memory)
         }
         else
         {
-            Memory.WriteNumber(destination, value.Truncate());
+            WriteNumber(destination, value.Truncate());
         }
     }
 
@@ -398,7 +437,7 @@ public abstract class Executor(LogicalMemory memory)
         };
         if(result is { } written)
         {
-            Memory.WriteNumber(destination, written);
+            WriteNumber(destination, written);
         }
     }
 
@@ -435,7 +474,7 @@ public abstract class Executor(LogicalMemory memory)
             }
             previous = next;
         }
-        Memory.WriteNumber(destination, value);
+        WriteNumber(destination, value);
     }
 
     private readonly record struct Comparand(PrimitiveType Type, BigInteger Number, BigInteger Modulus, Fractional Fraction, Symbol Symbol);
@@ -544,7 +583,7 @@ public abstract class Executor(LogicalMemory memory)
         }
         else if(Memory.ReadNumber(source, destination.PrimitiveType) is { } value)
         {
-            Memory.WriteNumber(destination, value);
+            WriteNumber(destination, value);
         }
     }
 

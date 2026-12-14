@@ -25,12 +25,6 @@ public class LogicalMemory
         CommonModulus = CommonModulus / BigInteger.GreatestCommonDivisor(CommonModulus, mod) * mod;
     }
 
-    public bool IntegerInBounds(BigInteger value)
-    {
-        // TODO Custom bounds
-        return true;
-    }
-
     public void Clear()
     {
         origin.Left = origin.Right = origin;
@@ -61,9 +55,8 @@ public class LogicalMemory
             return false;
         }
         var block = anchor.GetBlock(logicalAddress);
-        var oldExtent = block.Extent;
         var oldLength = block.Length;
-        return block.Resize(logicalAddress.Index) && ResizeMemory(logicalAddress, block, oldLength, oldExtent);
+        return block.Resize(logicalAddress.Index) && ResizeMemory(logicalAddress, block, oldLength);
     }
 
     public bool ResizeBy(LogicalAddress logicalAddress)
@@ -73,9 +66,8 @@ public class LogicalMemory
             return false;
         }
         var block = anchor.GetBlock(logicalAddress);
-        var oldExtent = block.Extent;
         var oldLength = block.Length;
-        return block.ResizeBy(logicalAddress.Index) && ResizeMemory(logicalAddress, block, oldLength, oldExtent);
+        return block.ResizeBy(logicalAddress.Index) && ResizeMemory(logicalAddress, block, oldLength);
     }
 
     public bool Append(Anchor target, Anchor source)
@@ -207,16 +199,9 @@ public class LogicalMemory
         }
     }
 
-    private bool ResizeMemory(LogicalAddress logicalAddress, Block block, BigInteger oldLength, BigInteger oldExtent)
+    private bool ResizeMemory(LogicalAddress logicalAddress, Block block, BigInteger oldLength)
     {
-        ref BigInteger size = ref this.size[logicalAddress.PrimitiveType];
-        var newSize = size + (block.Length - oldLength);
-        if(!IntegerInBounds(newSize))
-        {
-            block.Resize(oldExtent);
-            return false;
-        }
-        size = newSize;
+        this.size[logicalAddress.PrimitiveType] += block.Length - oldLength;
         return true;
     }
 
