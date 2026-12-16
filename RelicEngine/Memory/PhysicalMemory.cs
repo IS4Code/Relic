@@ -4,51 +4,71 @@ using System.Numerics;
 
 namespace RelicEngine.Memory;
 
-public class PhysicalMemory<TElement> where TElement : struct, IEquatable<TElement>
+public class PhysicalMemory<TElement>(Anchor anchor) where TElement : struct, IEquatable<TElement>
 {
-    static readonly TElement defaultElement = default;
+    const int pageSize = PageSource.PageSize;
+    static readonly BigInteger pageSizeBig = pageSize;
     static readonly TElement[] defaultPage = new TElement[pageSize];
 
-    readonly Dictionary<BigInteger, Page> pages = new();
+    readonly Dictionary<BigInteger, TElement[]> pages = new();
 
-    public ref TElement this[BigInteger index] {
-        get {
-            var pageId = PageIndex(index, out var pageIndex);
-            if(!pages.TryGetValue(pageId, out var page))
+    public PageSource<TElement>? Source { get; private set; }
+
+    public void Attach(PageSource<TElement>? newSource)
+    {
+        if(Source is { } oldSource)
+        {
+            foreach(var (pageId, page) in pages)
             {
-                pages[pageId] = page = new();
+                oldSource.Drop(anchor, pageId, page);
             }
-            return ref page[pageIndex];
         }
+        pages.Clear();
+        Source = newSource;
     }
 
     public TElement Read(BigInteger index)
     {
-        var pageId = PageIndex(index, out var pageIndex);
-        if(!pages.TryGetValue(pageId, out var page))
+        var pageId = PageIndex(index, out var offset);
+        if(GetPage(pageId, false) is not { } page)
         {
-            return defaultElement;
+            return default;
         }
-        return page[pageIndex];
+        Source?.Sync(anchor, pageId, page, offset, 1);
+        return page[offset];
     }
 
     public void Write(BigInteger index, TElement value)
     {
-        var pageId = PageIndex(index, out var pageIndex);
-        if(!pages.TryGetValue(pageId, out var page))
+        var pageId = PageIndex(index, out var offset);
+        if(GetPage(pageId, !value.Equals(default)) is not { } page)
         {
-            if(defaultElement.Equals(value))
-            {
-                // No-op
-                return;
-            }
-            pages[pageId] = page = new();
+            // No-op
+            return;
         }
-        page[pageIndex] = value;
+        page[offset] = value;
+        Source?.Flush(anchor, pageId, page, offset, 1);
     }
 
-    const int pageSize = 4096;
-    static readonly BigInteger pageSizeBig = pageSize;
+    public void Sync(BigInteger index, int length)
+    {
+        if(Source is not { } source)
+        {
+            return;
+        }
+        var pageId = PageIndex(index, out var offset);
+        source.Sync(anchor, pageId, GetPage(pageId, true)!, offset, length);
+    }
+
+    public void Flush(BigInteger index, int length)
+    {
+        if(Source is not { } source)
+        {
+            return;
+        }
+        var pageId = PageIndex(index, out var offset);
+        source.Flush(anchor, pageId, GetPage(pageId, true)!, offset, length);
+    }
 
     public int GetPageOffset(BigInteger index)
     {
@@ -60,29 +80,49 @@ public class PhysicalMemory<TElement> where TElement : struct, IEquatable<TEleme
 
     public Span<TElement> GetSpan(BigInteger index, int length, bool create)
     {
+        // Manual sync/flush necessary
         var pageId = PageIndex(index, out var offset);
-        if(!pages.TryGetValue(pageId, out var page))
+        if(GetPage(pageId, create) is not { } page)
         {
-            if(!create)
-            {
-                return default;
-            }
-            pages[pageId] = page = new();
+            return default;
         }
-        return page.Slice(offset, length);
+        return page.AsSpan(offset, length);
     }
 
     public ReadOnlyMemory<TElement> GetMemory(BigInteger index, int length)
     {
+        // Manual sync/flush necessary
         var pageId = PageIndex(index, out var offset);
-        if(!pages.TryGetValue(pageId, out var page))
-        {
-            return defaultPage.AsMemory(offset, length);
-        }
-        return page.AsMemory(offset, length);
+        return (GetPage(pageId, false) ?? defaultPage).AsMemory(offset, length);
     }
 
-    private BigInteger PageIndex(BigInteger index, out int pageIndex)
+    private TElement[]? GetPage(BigInteger pageId, bool createNew)
+    {
+        if(pages.TryGetValue(pageId, out var page))
+        {
+            return page;
+        }
+        if(Source is { } source)
+        {
+            page = source.Create(anchor, pageId);
+            if(page.Length != pageSize)
+            {
+                throw new InvalidOperationException($"The page source must create pages of {pageSize} elements.");
+            }
+        }
+        else if(createNew)
+        {
+            page = new TElement[pageSize];
+        }
+        else
+        {
+            return null;
+        }
+        pages[pageId] = page;
+        return page;
+    }
+
+    private static BigInteger PageIndex(BigInteger index, out int pageIndex)
     {
         var pageId = BigInteger.DivRem(index, pageSizeBig, out var remainder);
         if(remainder.Sign < 0)
@@ -92,16 +132,5 @@ public class PhysicalMemory<TElement> where TElement : struct, IEquatable<TEleme
         }
         pageIndex = (int)remainder;
         return pageId;
-    }
-
-    sealed class Page
-    {
-        readonly TElement[] storage = new TElement[pageSize];
-
-        public ref TElement this[int index] => ref storage[index];
-
-        public Span<TElement> Slice(int start, int length) => storage.AsSpan(start, length);
-
-        public ReadOnlyMemory<TElement> AsMemory(int start, int length) => storage.AsMemory(start, length);
     }
 }

@@ -1,5 +1,6 @@
 ﻿using System.ComponentModel;
 using System.Numerics;
+using RelicEngine.Resources;
 
 namespace RelicEngine.Memory;
 
@@ -9,6 +10,8 @@ public class Anchor
 
     public Anchor Left { get; internal set; }
     public Anchor Right { get; internal set; }
+
+    public Resource? Resource { get; internal set; }
 
     public Anchor(LogicalMemory memory)
     {

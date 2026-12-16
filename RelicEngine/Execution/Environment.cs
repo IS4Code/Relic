@@ -78,7 +78,7 @@ public abstract class Environment(LogicalMemory memory)
 
     protected bool ResizeBlock(LogicalAddress address, bool relative)
     {
-        if(address.Anchor is not { } anchor || anchor.Memory != Memory)
+        if(address.Anchor is not { } anchor || anchor.Memory != Memory || anchor.Resource is not null)
         {
             return false;
         }
@@ -92,9 +92,10 @@ public abstract class Environment(LogicalMemory memory)
         if(growth.Sign > 0)
         {
             var size = BigInteger.Zero;
-            foreach(var (_, length) in Memory.Size)
+            foreach(var (type, length) in Memory.Size)
             {
-                size += length;
+                // Bound blocks are not managed
+                size += length - Memory.BoundSize[type];
             }
             if(!Acquire(Resource.Memory, size + growth))
             {

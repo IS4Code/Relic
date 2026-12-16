@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Numerics;
+using RelicEngine.Resources;
 
 namespace RelicEngine.Memory;
 
@@ -10,8 +11,10 @@ public class LogicalMemory
 
     // TODO Fibers
     Typed<BigInteger> size;
+    Typed<BigInteger> boundSize;
 
     public Typed<BigInteger> Size => size;
+    public Typed<BigInteger> BoundSize => boundSize;
 
     public LogicalMemory()
     {
@@ -20,13 +23,21 @@ public class LogicalMemory
 
     public BigInteger CommonModulus { get; private set; } = 1;
 
-    internal void RegisterModulus(BigInteger mod)
+    public void RegisterModulus(BigInteger mod)
     {
         CommonModulus = CommonModulus / BigInteger.GreatestCommonDivisor(CommonModulus, mod) * mod;
     }
 
     public void Clear()
     {
+        for(var anchor = origin.Right; anchor != origin; anchor = anchor.Right)
+        {
+            // Unbind all bound anchors
+            if(anchor.Resource is not null)
+            {
+                Bind(anchor, null);
+            }
+        }
         origin.Left = origin.Right = origin;
         origin.Clear();
     }
@@ -48,9 +59,57 @@ public class LogicalMemory
         return anchor;
     }
 
+    public bool Bind(Anchor anchor, Resource? resource)
+    {
+        if(anchor.Memory != this)
+        {
+            return false;
+        }
+        if(resource == null)
+        {
+            // Unbind
+            foreach(var (type, length) in anchor.Length)
+            {
+                var block = anchor[type];
+                if(block.Source is not null)
+                {
+                    boundSize[type] -= length;
+                }
+                block.Bind(null);
+                size[type] += block.Length - length;
+            }
+            anchor.Resource?.Close();
+            anchor.Resource = null;
+            return true;
+        }
+        var sources = resource.Source;
+        foreach(var (type, source) in sources)
+        {
+            if(!source.CanBindTo(anchor[type]))
+            {
+                throw new InvalidCastException($"The resource's {type} source has a wrong element type.");
+            }
+        }
+        foreach(var (type, length) in anchor.Length)
+        {
+            var block = anchor[type];
+            if(block.Source is not null)
+            {
+                boundSize[type] -= length;
+            }
+            var source = sources[type];
+            block.Bind(source);
+            size[type] += block.Length - length;
+            boundSize[type] += block.Length;
+        }
+        anchor.Resource?.Close();
+        anchor.Resource = resource;
+        return true;
+    }
+
     public bool Resize(LogicalAddress logicalAddress)
     {
-        if(logicalAddress.Anchor is not { } anchor || anchor.Memory != this)
+        if(logicalAddress.Anchor is not { } anchor || anchor.Memory != this || anchor.Resource is not null)
         {
             return false;
         }
@@ -61,7 +120,7 @@ public class LogicalMemory
 
     public bool ResizeBy(LogicalAddress logicalAddress)
     {
-        if(logicalAddress.Anchor is not { } anchor || anchor.Memory != this)
+        if(logicalAddress.Anchor is not { } anchor || anchor.Memory != this || anchor.Resource is not null)
         {
             return false;
         }
@@ -72,7 +131,7 @@ public class LogicalMemory
 
     public bool Append(Anchor target, Anchor source)
     {
-        if(target.Memory != this)
+        if(target.Memory != this || target.Resource is not null)
         {
             return false;
         }

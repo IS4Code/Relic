@@ -26,6 +26,24 @@ public abstract class Block(Anchor anchor)
         return Resize(Extent + relative);
     }
 
+    public PageSource? Source => GetSource();
+
+    internal void Bind(PageSource? source)
+    {
+        if(source is null)
+        {
+            Detach();
+        }
+        else
+        {
+            source.BindTo(this);
+        }
+        Extent = source?.Extent ?? BigInteger.Zero;
+    }
+
+    protected abstract PageSource? GetSource();
+    protected abstract void Detach();
+
     internal BigInteger GetPhysicalIndex(BigInteger index)
     {
         if(Extent.Sign >= 0)
@@ -54,16 +72,29 @@ public abstract class Block(Anchor anchor)
 
 public sealed class Block<TElement>(Anchor anchor) : Block(anchor) where TElement : struct, IEquatable<TElement>
 {
-    readonly PhysicalMemory<TElement> memory = new();
+    readonly PhysicalMemory<TElement> memory = new(anchor);
 
-    public ref TElement this[BigInteger index] => ref memory[index];
     public TElement Read(BigInteger index) => memory.Read(index);
     public void Write(BigInteger index, TElement value) => memory.Write(index, value);
 
     public ReadOnlyMemory<TElement> GetMemory(BigInteger index, BigInteger count)
     {
         // Up to the page end
-        return memory.GetMemory(index, RunLength(count, memory.GetPageRemainder(index), Int32.MaxValue));
+        var length = RunLength(count, memory.GetPageRemainder(index), Int32.MaxValue);
+        memory.Sync(index, length);
+        return memory.GetMemory(index, length);
+    }
+
+    internal void Attach(PageSource<TElement> source)
+    {
+        memory.Attach(source);
+    }
+
+    protected override PageSource? GetSource() => memory.Source;
+
+    protected override void Detach()
+    {
+        memory.Attach(null);
     }
 
     protected override void CopyTo(BigInteger sourceIndex, Block destination, BigInteger destinationIndex, BigInteger count)
@@ -93,14 +124,18 @@ public sealed class Block<TElement>(Anchor anchor) : Block(anchor) where TElemen
 
     private void CopyRun(BigInteger sourceIndex, Block<TElement> target, BigInteger destinationIndex, int length)
     {
+        memory.Sync(sourceIndex, length);
         var source = memory.GetSpan(sourceIndex, length, false);
         if(source.IsEmpty)
         {
             // Missing page - set defaults
             target.memory.GetSpan(destinationIndex, length, false).Clear();
-            return;
         }
-        source.CopyTo(target.memory.GetSpan(destinationIndex, length, true));
+        else
+        {
+            source.CopyTo(target.memory.GetSpan(destinationIndex, length, true));
+        }
+        target.memory.Flush(destinationIndex, length);
     }
 
     protected override void SwapWith(BigInteger index, Block other, BigInteger otherIndex, BigInteger count)
@@ -109,6 +144,8 @@ public sealed class Block<TElement>(Anchor anchor) : Block(anchor) where TElemen
         while(count.Sign > 0)
         {
             var length = RunLength(count, memory.GetPageRemainder(index), target.memory.GetPageRemainder(otherIndex));
+            memory.Sync(index, length);
+            target.memory.Sync(otherIndex, length);
             var first = memory.GetSpan(index, length, false);
             var second = target.memory.GetSpan(otherIndex, length, false);
             if(!first.IsEmpty || !second.IsEmpty)
@@ -125,6 +162,8 @@ public sealed class Block<TElement>(Anchor anchor) : Block(anchor) where TElemen
                 {
                     (first[i], second[i]) = (second[i], first[i]);
                 }
+                memory.Flush(index, length);
+                target.memory.Flush(otherIndex, length);
             }
             index += length;
             otherIndex += length;

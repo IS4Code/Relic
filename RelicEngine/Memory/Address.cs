@@ -37,7 +37,5 @@ public readonly record struct PhysicalAddress<TElement>(Block<TElement> Block, B
         set => Block.Write(Index, value);
     }
 
-    public ref TElement Address() => ref Block[Index];
-
     public static implicit operator PhysicalAddress(PhysicalAddress<TElement> address) => new(address.Block, address.Index);
 }
