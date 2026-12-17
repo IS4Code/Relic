@@ -11,16 +11,6 @@ public abstract class SystemFunction
 
     public abstract void Invoke(ReadOnlySpan<LogicalAddress> arguments, int overload, Executor executor);
 
-    public static SystemFunction Create(Handler handler)
-    {
-        return new DelegateFunction(null, null, handler);
-    }
-
-    public static SystemFunction Create(ReadOnlySpan<Signature> signatures, Handler handler)
-    {
-        return new DelegateFunction(null, signatures.ToArray(), handler);
-    }
-
     public static SystemFunction Create(string name, Handler handler)
     {
         return new DelegateFunction(name, null, handler);
