@@ -2,6 +2,7 @@
 using System.Buffers;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
 
@@ -13,6 +14,36 @@ static class Extensions
     {
         var remainder = value % modulus;
         return remainder.Sign < 0 ? remainder + BigInteger.Abs(modulus) : remainder;
+    }
+
+    public static void ConvertTo(this ReadOnlySpan<byte> source, Span<BigInteger> destination)
+    {
+        destination = destination.Slice(0, source.Length);
+        for(int i = 0; i < source.Length; i++)
+        {
+            destination[i] = source[i];
+        }
+    }
+
+    static readonly Symbol[] runesCache = new Symbol[256];
+    public static void ConvertTo(this ReadOnlySpan<Rune> source, Span<Symbol> destination)
+    {
+        destination = destination.Slice(0, source.Length);
+        for(int i = 0; i < source.Length; i++)
+        {
+            var rune = source[i];
+            if(rune.Value >= runesCache.Length)
+            {
+                destination[i] = SymbolCache.Runes[rune];
+                continue;
+            }
+            ref var symbol = ref runesCache[rune.Value];
+            if(symbol.Value is null)
+            {
+                symbol = SymbolCache.Runes[rune];
+            }
+            destination[i] = symbol;
+        }
     }
 
     public static Match Match(this Regex regex, ReadOnlyMemory<char> input)

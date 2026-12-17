@@ -11,6 +11,10 @@ public abstract class Resource
 
     public Resource Open()
     {
+        if(references == 0)
+        {
+            Acquire();
+        }
         references++;
         return this;
     }
@@ -25,6 +29,11 @@ public abstract class Resource
         {
             Release();
         }
+    }
+
+    protected virtual void Acquire()
+    {
+
     }
 
     protected virtual void Release()
