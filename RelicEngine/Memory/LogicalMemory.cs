@@ -200,7 +200,7 @@ public class LogicalMemory
         {
             var run = ((Block<TValue>)block).GetMemory(index, BigInteger.Min(remaining, length));
             yield return run;
-            start = start with { Index = start.Index + run.Length };
+            start = start.Offset(run.Length);
             remaining -= run.Length;
         }
     }
@@ -231,8 +231,8 @@ public class LogicalMemory
                 second -= length - 1;
             }
             action(new(firstBlock, first), new(secondBlock, second), length);
-            a = a with { Index = a.Index + step * length };
-            b = b with { Index = b.Index + step * length };
+            a = a.Offset(step * length);
+            b = b.Offset(step * length);
             remaining -= length;
         }
         return true;

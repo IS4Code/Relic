@@ -44,13 +44,13 @@ public sealed class Strings : Namespace
         if(memory.GetDistance(source, destination) is { } ahead && !ahead.IsZero && ahead < count)
         {
             var last = count - 1;
-            memory.CopyBlock(destination with { Index = destination.Index + last }, source with { Index = source.Index + last }, -count);
+            memory.CopyBlock(destination.Offset(last), source.Offset(last), -count);
         }
         else
         {
             memory.CopyBlock(destination, source, count);
         }
-        if(memory.Resolve<Symbol>(destination with { Index = destination.Index + count }) is { } end)
+        if(memory.Resolve<Symbol>(destination.Offset(count)) is { } end)
         {
             end.Value = Symbol.Null;
         }
@@ -143,7 +143,7 @@ public sealed class Strings : Namespace
         var memory = executor.Memory;
         var destination = arguments[0];
         var end = memory.ReadRunes(destination).Length;
-        CopyRunes(memory, destination with { Index = destination.Index + end }, arguments[1], memory.ReadRunes(arguments[1]).Length);
+        CopyRunes(memory, destination.Offset(end), arguments[1], memory.ReadRunes(arguments[1]).Length);
     }
 
     private static void Write(ReadOnlySpan<LogicalAddress> arguments, int overload, Executor executor)

@@ -83,7 +83,15 @@ public abstract class Environment(LogicalMemory memory)
             return false;
         }
         var block = anchor.GetBlock(address);
-        var extent = relative ? block.Extent + address.Index : address.Index;
+        BigInteger extent;
+        try
+        {
+            extent = relative ? block.Extent + address.Index : address.Index;
+        }
+        catch(OverflowException)
+        {
+            return false;
+        }
         var growth = BigInteger.Abs(extent) - block.Length;
         if(growth.Sign >= 0 && !Acquire(Resource.IntegerBits, extent.GetBitLength()))
         {

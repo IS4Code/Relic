@@ -165,7 +165,7 @@ public abstract class Executor(LogicalMemory memory) : Environment(memory)
             var shift = count - count.Sign;
             for(int i = 0; i < rest.Length; i++)
             {
-                reversed[i] = rest[i] with { Index = rest[i].Index + shift };
+                reversed[i] = rest[i].Offset(shift);
             }
             rest = reversed;
             count = -count;
@@ -222,7 +222,14 @@ public abstract class Executor(LogicalMemory memory) : Environment(memory)
         {
             if(Memory.Read<BigInteger>(operand with { Type = PrimitiveType.Integer }) is { } size)
             {
-                sizes[operand.PrimitiveType] += opcode == OpCode.Pop ? -size : size;
+                try
+                {
+                    sizes[operand.PrimitiveType] += opcode == OpCode.Pop ? -size : size;
+                }
+                catch(OverflowException)
+                {
+                    // Skipped
+                }
             }
         }
         ResizeFrame(sizes);
@@ -362,6 +369,18 @@ public abstract class Executor(LogicalMemory memory) : Environment(memory)
 
     private Real? ApplyMixed(OpCode opcode, LogicalAddress destination, Real a, LogicalAddress operand)
     {
+        try
+        {
+            return ComputeMixed(opcode, destination, a, operand);
+        }
+        catch(OverflowException)
+        {
+            return null;
+        }
+    }
+
+    private Real? ComputeMixed(OpCode opcode, LogicalAddress destination, Real a, LogicalAddress operand)
+    {
         if(opcode is OpCode.Min or OpCode.Max)
         {
             return ReadMixed(operand, destination) is { } b ? Extremum(opcode, destination.Type, a, b) : null;
@@ -427,14 +446,22 @@ public abstract class Executor(LogicalMemory memory) : Environment(memory)
         {
             return;
         }
-        BigInteger? result = opcode switch {
-            OpCode.Incr => value + 1,
-            OpCode.Decr => value - 1,
-            OpCode.Neg => -value,
-            OpCode.Abs => BigInteger.Abs(value),
-            OpCode.Inv => BigInteger.One - value,
-            _ => null
-        };
+        BigInteger? result;
+        try
+        {
+            result = opcode switch {
+                OpCode.Incr => value + 1,
+                OpCode.Decr => value - 1,
+                OpCode.Neg => -value,
+                OpCode.Abs => BigInteger.Abs(value),
+                OpCode.Inv => BigInteger.One - value,
+                _ => null
+            };
+        }
+        catch(OverflowException)
+        {
+            return;
+        }
         if(result is { } written)
         {
             WriteNumber(destination, written);
@@ -618,16 +645,24 @@ public abstract class Executor(LogicalMemory memory) : Environment(memory)
         {
             return null;
         }
-        BigInteger? result = opcode switch {
-            OpCode.Add => a + b,
-            OpCode.Sub => a - b,
-            OpCode.Mul => a * b,
-            OpCode.InvMul => a + b - a * b,
-            OpCode.Div => a / b,
-            OpCode.Mod => a % b,
-            OpCode.Min or OpCode.Max => Extremum(opcode, type, a, b).Whole,
-            _ => null
-        };
+        BigInteger? result;
+        try
+        {
+            result = opcode switch {
+                OpCode.Add => a + b,
+                OpCode.Sub => a - b,
+                OpCode.Mul => a * b,
+                OpCode.InvMul => a + b - a * b,
+                OpCode.Div => a / b,
+                OpCode.Mod => a % b,
+                OpCode.Min or OpCode.Max => Extremum(opcode, type, a, b).Whole,
+                _ => null
+            };
+        }
+        catch(OverflowException)
+        {
+            return null;
+        }
         return result is { } value ? Memory.Wrap(type.PrimitiveType, value) : null;
     }
 

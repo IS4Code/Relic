@@ -310,10 +310,19 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         var stack = arguments.Stack;
         // Stack top is in the extent's direction
         var sign = stack[type].Extent.Sign > 0 ? 1 : -1;
+        BigInteger pushed;
+        try
+        {
+            pushed = arguments.PushedSize[type] + size;
+        }
+        catch(OverflowException)
+        {
+            return;
+        }
         var address = new LogicalAddress(stack, type, sign * size);
         if(limited ? ResizeBlock(address, true) : Memory.ResizeBy(address))
         {
-            arguments.PushedSize[type] += size;
+            arguments.PushedSize[type] = pushed;
         }
     }
 
@@ -457,9 +466,25 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
             var product = BigInteger.One;
             foreach(var factor in term)
             {
-                product *= ReadInteger(factor, ref invalid) ?? BigInteger.Zero;
+                var value = ReadInteger(factor, ref invalid) ?? BigInteger.Zero;
+                try
+                {
+                    product *= value;
+                }
+                catch(OverflowException)
+                {
+                    // Out of range like an unreadable factor
+                    invalid = true;
+                }
             }
-            index += product;
+            try
+            {
+                index += product;
+            }
+            catch(OverflowException)
+            {
+                invalid = true;
+            }
         }
 
         if(invalid || anchorSymbol?.Value is not Anchor anchor)
@@ -520,7 +545,7 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
             var offset = count.Sign * index++;
             for(int i = 0; i < operands.Length; i++)
             {
-                current[i] = operands[i] with { Index = operands[i].Index + offset };
+                current[i] = operands[i].Offset(offset);
             }
             return true;
         }

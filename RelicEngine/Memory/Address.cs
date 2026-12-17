@@ -13,6 +13,18 @@ public readonly record struct LogicalAddress(Anchor? Anchor, OperandType Type, B
     public PrimitiveType PrimitiveType => Type.PrimitiveType;
 
     public bool IsNull => Anchor is null;
+
+    public LogicalAddress Offset(BigInteger offset)
+    {
+        try
+        {
+            return this with { Index = Index + offset };
+        }
+        catch(OverflowException)
+        {
+            return Null with { Type = Type };
+        }
+    }
 }
 
 [StructLayout(LayoutKind.Auto)]

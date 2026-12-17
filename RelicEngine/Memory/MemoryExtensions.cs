@@ -124,7 +124,7 @@ public static class MemoryExtensions
     {
         for(int i = 0; i <= runes.Count; i++)
         {
-            if(memory.Resolve<Symbol>(start with { Index = start.Index + i }) is { } slot)
+            if(memory.Resolve<Symbol>(start.Offset(i)) is { } slot)
             {
                 slot.Value = i < runes.Count ? SymbolCache.Runes[runes[i]] : Symbol.Null;
             }
