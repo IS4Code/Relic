@@ -19,6 +19,7 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
     readonly List<LogicalAddress> operandsBuffer = new(4);
     public void Run()
     {
+        Interrupted = false;
         if(frame.Code is null)
         {
             if(!CheckModulus())
@@ -46,6 +47,10 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
                     Defer(e);
                     ThrowDeferred();
                 }
+            }
+            if(Interrupted)
+            {
+                break;
             }
         }
         ThrowDeferred();

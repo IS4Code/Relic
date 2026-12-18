@@ -1,6 +1,7 @@
 ﻿using System;
 using System.IO;
 using System.Numerics;
+using RelicEngine.Media;
 using RelicEngine.Memory;
 using RelicEngine.Resources;
 
@@ -13,6 +14,8 @@ public abstract class Environment(LogicalMemory memory)
     public TextWriter Output { get; set; } = Console.Out;
 
     public ResourceSystem? ResourceSystem { get; set; }
+    public IGraphicsSystem? GraphicsSystem { get; set; }
+    public IInputSystem? InputSystem { get; set; }
 
     public BigInteger? CyclesLimit { get; set; }
     public BigInteger? MemoryLimit { get; set; }
@@ -22,6 +25,8 @@ public abstract class Environment(LogicalMemory memory)
     public BigInteger Cycles { get; private set; }
 
     public LimitAction DefaultLimitAction { get; set; } = LimitAction.Ignore;
+
+    public Func<Random> RandomFactory { get; set; } = () => new();
 
     public event LimitHandler? LimitExceeded;
 

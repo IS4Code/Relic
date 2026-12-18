@@ -33,7 +33,8 @@ public abstract class Namespace
     static FrozenDictionary<string, Namespace>? _all;
     public static IReadOnlyDictionary<string, Namespace> All => _all ??= new Namespace[] {
         Global.Instance,
-        Strings.Instance
+        Strings.Instance,
+        Graphics.Instance
     }.ToFrozenDictionary(n => n.Name, StringComparer.OrdinalIgnoreCase);
 
     public static bool TryGetFunction(string qualifiedName, [MaybeNullWhen(false)] out SystemFunction function)

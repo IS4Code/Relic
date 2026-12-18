@@ -10,6 +10,17 @@ namespace RelicEngine.Execution;
 public abstract class Executor(LogicalMemory memory) : Environment(memory)
 {
     List<ExceptionDispatchInfo>? deferredExceptions;
+    volatile bool interrupted;
+
+    public void Interrupt()
+    {
+        interrupted = true;
+    }
+
+    protected bool Interrupted {
+        get => interrupted;
+        set => interrupted = value;
+    }
 
     public void Execute(OpCode opcode, ReadOnlySpan<LogicalAddress> operands)
     {
