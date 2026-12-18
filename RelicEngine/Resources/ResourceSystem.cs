@@ -19,7 +19,8 @@ public class StandardResources : ResourceSystem
         resources = new(StringComparer.OrdinalIgnoreCase) {
             { "/dev/random", () => new RandomResource(PageSource.PageSize, environment.RandomFactory()) },
             { "/dev/screen", () => environment.GraphicsSystem?.Screen },
-            { "/dev/kbd", () => environment.InputSystem?.Keyboard }
+            { "/dev/kbd", () => environment.InputSystem?.Keyboard },
+            { "/dev/waves", () => environment.AudioSystem?.Waves }
         };
     }
 

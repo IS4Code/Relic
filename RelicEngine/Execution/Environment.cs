@@ -16,6 +16,7 @@ public abstract class Environment(LogicalMemory memory)
     public ResourceSystem? ResourceSystem { get; set; }
     public IGraphicsSystem? GraphicsSystem { get; set; }
     public IInputSystem? InputSystem { get; set; }
+    public IAudioSystem? AudioSystem { get; set; }
 
     public BigInteger? CyclesLimit { get; set; }
     public BigInteger? MemoryLimit { get; set; }

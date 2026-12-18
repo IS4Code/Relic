@@ -6,7 +6,7 @@ using static SDL3.SDL;
 
 namespace RelicEngine.Sdl;
 
-public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IDisposable
+public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IAudioSystem, IDisposable
 {
     static readonly PixelFormat format =
         BitConverter.IsLittleEndian
@@ -17,11 +17,13 @@ public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IDis
     bool vsync;
     ScreenResource? screen;
     readonly KeyboardResource keyboard = new();
+    readonly WavesResource waves = new();
 
     public bool IsClosed { get; private set; }
 
     public Resource? Screen => screen;
     public Resource? Keyboard => keyboard;
+    public Resource? Waves => waves;
 
     public bool Initialize(int width, int height)
     {
@@ -94,8 +96,9 @@ public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IDis
         if(window != IntPtr.Zero)
         {
             DestroyWindow(window);
-            Quit();
         }
+        waves.Dispose();
+        Quit();
         surface = texture = renderer = window = IntPtr.Zero;
         screen = null;
         IsClosed = true;

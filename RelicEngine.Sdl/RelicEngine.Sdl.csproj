@@ -11,6 +11,7 @@
     <PackageReference Include="SDL3-CS" Version="3.4.20" />
     <PackageReference Include="SDL3-CS.Linux" Version="3.4.20" />
     <PackageReference Include="SDL3-CS.Windows" Version="3.4.20" />
+    <PackageReference Include="NWaves" Version="0.9.6" />
   </ItemGroup>
 
   <ItemGroup>

@@ -7,6 +7,8 @@ namespace RelicEngine;
 
 public readonly struct Fractional : IEquatable<Fractional>, IComparable<Fractional>, IFormattable, ISpanParsable<Fractional>
 {
+    public static readonly Fractional Zero = default;
+
     public ulong Value { get; }
 
     public Fractional(ulong value)
@@ -77,6 +79,22 @@ public readonly struct Fractional : IEquatable<Fractional>, IComparable<Fraction
     public static bool operator >=(Fractional a, Fractional b)
     {
         return a.Value >= b.Value;
+    }
+
+    public static explicit operator double(Fractional a)
+    {
+        // Truncate to 53 bits
+        return Math.ScaleB(a.Value >> 11, -53);
+    }
+
+    public static explicit operator Fractional(double value)
+    {
+        if(!Double.IsFinite(value))
+        {
+            throw new OverflowException("The value is not a finite number.");
+        }
+        double fraction = value - Math.Floor(value);
+        return fraction < 1 ? new((ulong)Math.ScaleB(fraction, 64)) : Zero;
     }
 
     public static Fractional Min(Fractional a, Fractional b)
