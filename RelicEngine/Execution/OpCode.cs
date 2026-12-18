@@ -38,5 +38,7 @@ public enum OpCode
     ReDimSub,
     GetDim,
 
-    Lea
+    Lea,
+
+    Bind
 }

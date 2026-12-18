@@ -52,6 +52,8 @@ public sealed class Signature
 
     static readonly Signature[] lea = { new([symbolic, integer, address], false) };
 
+    static readonly Signature[] bind = { new([symbolic, symbolic], false) };
+
     // Type selects the block
     static readonly Signature[] stack = { new([size], true) };
 
@@ -131,6 +133,7 @@ public sealed class Signature
             OpCode.ReDim or OpCode.ReDimAdd or OpCode.ReDimSub => redim,
             OpCode.GetDim => getDim,
             OpCode.Lea => lea,
+            OpCode.Bind => bind,
             OpCode.Push or OpCode.Pop => stack,
             _ => Array.Empty<Signature>()
         }).AsSpan();

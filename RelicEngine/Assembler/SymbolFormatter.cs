@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using RelicEngine.Execution;
 using RelicEngine.Library;
+using RelicEngine.Resources;
 
 namespace RelicEngine.Assembler;
 
@@ -40,6 +41,9 @@ public static class SymbolFormatter
                         return instruction;
                     }
                     break;
+                case 'r':
+                case 'R':
+                    return SymbolCache.Paths[local.ToString()];
             }
         }
         return unknownTable[address.ToString()];
@@ -63,6 +67,8 @@ public static class SymbolFormatter
                 return TryFormatInstruction(builder, instruction) ? builder.ToString() : null;
             case SystemFunction function when function.Name is { } name && Namespace.TryGetFunction(name, out var found) && found == function:
                 return "f:" + name;
+            case ResourcePath path:
+                return "r:" + path.Path;
             case Unknown unknown:
                 return unknown.Address;
         }

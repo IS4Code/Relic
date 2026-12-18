@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Text;
 using RelicEngine.Execution;
+using RelicEngine.Resources;
 
 namespace RelicEngine;
 
@@ -12,6 +13,7 @@ public static class SymbolCache
     public static readonly Table<Rune> Runes = new(static v => v);
     public static readonly Table<OpCode> OpCodes = new(static v => v);
     public static readonly Table<Instruction> Instructions = new(static v => v with { });
+    public static readonly Table<string> Paths = new(static v => new ResourcePath(v), StringComparer.OrdinalIgnoreCase);
 
     public sealed class Table<T> where T : notnull
     {

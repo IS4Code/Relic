@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.ExceptionServices;
 using RelicEngine.Memory;
+using RelicEngine.Resources;
 
 namespace RelicEngine.Execution;
 
@@ -59,6 +60,9 @@ public abstract class Executor(LogicalMemory memory) : Environment(memory)
                 break;
             case OpCode.Push or OpCode.Pop:
                 Push(opcode, operands);
+                break;
+            case OpCode.Bind:
+                Bind(operands);
                 break;
         }
     }
@@ -252,6 +256,46 @@ public abstract class Executor(LogicalMemory memory) : Environment(memory)
             target.Value = new(anchor);
         }
         WriteNumber(indexDestination, source.Index);
+    }
+
+    protected virtual void Bind(ReadOnlySpan<LogicalAddress> operands)
+    {
+        if(
+            operands.Length < 2 ||
+            operands[1].PrimitiveType != PrimitiveType.Symbolic ||
+            ReadAnchor(operands[0]) is not { } anchor ||
+            Memory.Read<Symbol>(operands[1]) is not { } symbol
+        )
+        {
+            return;
+        }
+        if(symbol == Symbol.Null)
+        {
+            Memory.Bind(anchor, null);
+            return;
+        }
+        if(symbol.Value is not ResourcePath path || ResourceSystem is not { } system || !system.TryOpen(path, out var resource))
+        {
+            return;
+        }
+        bool bound = false;
+        try
+        {
+            // Extents are readable as integers
+            long bits = 0;
+            foreach(var (_, source) in resource.Source)
+            {
+                bits = Math.Max(bits, source.Extent.GetBitLength());
+            }
+            bound = Acquire(Resource.IntegerBits, bits) && Memory.Bind(anchor, resource);
+        }
+        finally
+        {
+            if(!bound)
+            {
+                resource.Close();
+            }
+        }
     }
 
     protected virtual void ReDim(OpCode opcode, ReadOnlySpan<LogicalAddress> operands)

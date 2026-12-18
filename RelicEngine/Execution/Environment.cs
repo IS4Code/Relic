@@ -2,6 +2,7 @@
 using System.IO;
 using System.Numerics;
 using RelicEngine.Memory;
+using RelicEngine.Resources;
 
 namespace RelicEngine.Execution;
 
@@ -10,6 +11,8 @@ public abstract class Environment(LogicalMemory memory)
     public LogicalMemory Memory => memory;
 
     public TextWriter Output { get; set; } = Console.Out;
+
+    public ResourceSystem? ResourceSystem { get; set; }
 
     public BigInteger? CyclesLimit { get; set; }
     public BigInteger? MemoryLimit { get; set; }

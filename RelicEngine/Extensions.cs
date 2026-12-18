@@ -38,7 +38,7 @@ static class Extensions
                 continue;
             }
             ref var symbol = ref runesCache[rune.Value];
-            if(symbol.Value is null)
+            if(symbol == Symbol.Null)
             {
                 symbol = SymbolCache.Runes[rune];
             }
