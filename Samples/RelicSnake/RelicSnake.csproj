@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -12,6 +12,10 @@
   <ItemGroup>
     <ProjectReference Include="..\..\RelicEngine\RelicEngine.csproj" />
     <ProjectReference Include="..\..\RelicEngine.Sdl\RelicEngine.Sdl.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="entertainer.bin" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
