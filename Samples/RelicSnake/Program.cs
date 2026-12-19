@@ -30,6 +30,9 @@ static class Program
         random[]
         end
 
+        waves[]                                 // amplitude per Hz
+        end
+
         body[16000:i]                           // segment positions, a ring from tail to head
         end
 
@@ -55,6 +58,7 @@ static class Program
             bind(screen, $r:/dev/screen)
             bind(keys, $r:/dev/kbd)
             bind(random, $r:/dev/random)
+            bind(waves, $r:/dev/waves)
             reset()
             : loop()
         end
@@ -67,6 +71,13 @@ static class Program
             frame += 1
             moving = frame == 0
             moving ? move()
+            // Sounds fade out
+            waves[1047]:f *= 0.85
+            waves[1568]:f *= 0.8
+            waves[98]:f *= 0.95
+            waves[196]:f *= 0.94
+            waves[294]:f *= 0.93
+            waves[392]:f *= 0.92
             gr.present()
             : loop()
         end
@@ -95,13 +106,29 @@ static class Program
 
         advance()
             dead = screen[next + 1]:f > 0.5
-            dead ? : reset()
+            dead ? : on_dead()
             head += 1
             hi = head
             body[hi] = next
             block(copy, 4, screen[next]:f, green[]:f)
-            eat ? : spawn()
+            eat ? : on_eat()
             :
+        end
+
+        on_dead()
+            // G2 and harmonics
+            waves[98]:f = 0.667
+            waves[196]:f = 0.5
+            waves[294]:f = 0.333
+            waves[392]:f = 0.167
+            : reset()
+        end
+
+        on_eat()
+            // C6 and G6
+            waves[1047]:f = 0.83
+            waves[1568]:f = 0.555
+            : spawn()
         end
 
         spawn()
@@ -121,7 +148,8 @@ static class Program
         assembler.Assemble(new StringReader(source));
         assembler.Finish();
         using var media = new SdlMedia("RelicSnake");
-        var fiber = new Fiber(program.EntryPoint!) { GraphicsSystem = media, InputSystem = media };
+        media.Volume = 0.1f;
+        var fiber = new Fiber(program.EntryPoint!) { GraphicsSystem = media, InputSystem = media, AudioSystem = media };
         fiber.ResourceSystem = new StandardResources(fiber);
         while(!media.IsClosed)
         {
