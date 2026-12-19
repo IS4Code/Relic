@@ -537,7 +537,7 @@ partial class RelicAssembler
         {
             return PrimitiveType.Symbolic;
         }
-        if(span.StartsWith("0.", StringComparison.Ordinal))
+        if(span.StartsWith("0.", StringComparison.Ordinal) || span.StartsWith("1.", StringComparison.Ordinal))
         {
             return PrimitiveType.Fractional;
         }

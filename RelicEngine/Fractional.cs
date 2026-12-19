@@ -8,6 +8,8 @@ namespace RelicEngine;
 public readonly struct Fractional : IEquatable<Fractional>, IComparable<Fractional>, IFormattable, ISpanParsable<Fractional>
 {
     public static readonly Fractional Zero = default;
+    public static readonly Fractional MinValue = Zero;
+    public static readonly Fractional MaxValue = new(UInt64.MaxValue);
 
     public ulong Value { get; }
 
@@ -226,6 +228,11 @@ public readonly struct Fractional : IEquatable<Fractional>, IComparable<Fraction
 
     public static bool TryParse(ReadOnlySpan<char> s, out Fractional result)
     {
+        if(s.StartsWith("1.", StringComparison.Ordinal) && s.Length > 2 && !s.Slice(2).ContainsAnyExcept('0'))
+        {
+            result = MaxValue;
+            return true;
+        }
         if(
             !s.StartsWith("0.", StringComparison.Ordinal) ||
             !BigInteger.TryParse(s = s.Slice(2), NumberStyles.None, CultureInfo.InvariantCulture, out var numerator)
