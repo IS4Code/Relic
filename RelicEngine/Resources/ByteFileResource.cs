@@ -1,15 +1,10 @@
-﻿using RelicEngine.Memory;
+﻿using System.Numerics;
+using RelicEngine.Memory;
+using RelicEngine.Resources.Sources;
 
 namespace RelicEngine.Resources;
 
-public sealed class ByteFileResource : FileResource
+public sealed class ByteFileResource(string path) : FileResource<PageSource<BigInteger>.Empty, ByteSource, PageSource<Fractional>.Empty, PageSource<Symbol>.Empty>(path)
 {
-    public override Typed<PageSource> Source { get; }
 
-    public ByteFileResource(string path) : base(path)
-    {
-        Source = PageSource.Empty with {
-            Modular = new ByteSource(this)
-        };
-    }
 }

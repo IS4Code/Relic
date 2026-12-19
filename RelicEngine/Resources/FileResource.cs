@@ -1,6 +1,9 @@
 ﻿using System;
 using System.IO;
+using System.Numerics;
 using Microsoft.Win32.SafeHandles;
+using RelicEngine.Memory;
+using RelicEngine.Resources.Sources;
 
 namespace RelicEngine.Resources;
 
@@ -41,5 +44,24 @@ public abstract class FileResource(string path) : DataResource
             total += read;
         }
         return total;
+    }
+}
+
+public class FileResource<TInteger, TModular, TFractional, TSymbolic> : FileResource
+    where TInteger : IResourceSource<BigInteger, DataResource>
+    where TModular : IResourceSource<BigInteger, DataResource>
+    where TFractional : IResourceSource<Fractional, DataResource>
+    where TSymbolic : IResourceSource<Symbol, DataResource>
+{
+    public override Typed<PageSource> Source { get; }
+
+    public FileResource(string path) : base(path)
+    {
+        Source = new(
+            TInteger.Create(this),
+            TModular.Create(this),
+            TFractional.Create(this),
+            TSymbolic.Create(this)
+        );
     }
 }

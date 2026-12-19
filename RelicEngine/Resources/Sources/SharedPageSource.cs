@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using RelicEngine.Memory;
 
-namespace RelicEngine.Resources;
+namespace RelicEngine.Resources.Sources;
 
 public abstract class SharedPageSource<TElement> : PageSource<TElement> where TElement : struct, IEquatable<TElement>
 {

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using System.Text;
 using RelicEngine.Memory;
+using RelicEngine.Resources.Sources;
 
 namespace RelicEngine.Resources;
 

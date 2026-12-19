@@ -1,17 +1,12 @@
 ﻿using System;
 using System.IO;
+using System.Numerics;
 using RelicEngine.Memory;
+using RelicEngine.Resources.Sources;
 
 namespace RelicEngine.Resources;
 
-public sealed class ByteStreamResource : StreamResource
+public sealed class ByteStreamResource(Func<Stream> factory) : StreamResource<PageSource<BigInteger>.Empty, ByteSource, PageSource<Fractional>.Empty, PageSource<Symbol>.Empty>(factory)
 {
-    public override Typed<PageSource> Source { get; }
 
-    public ByteStreamResource(Func<Stream> factory) : base(factory)
-    {
-        Source = PageSource.Empty with {
-            Modular = new ByteSource(this)
-        };
-    }
 }

@@ -1,5 +1,7 @@
 ﻿using System;
 using System.Numerics;
+using RelicEngine.Resources;
+using RelicEngine.Resources.Sources;
 
 namespace RelicEngine.Memory;
 
@@ -8,10 +10,10 @@ public abstract class PageSource
     public const int PageSize = 4096;
 
     public static readonly Typed<PageSource> Empty = new(
-        PageSource<BigInteger>.Empty,
-        PageSource<BigInteger>.Empty,
-        PageSource<Fractional>.Empty,
-        PageSource<Symbol>.Empty
+        PageSource<BigInteger>.Empty.Instance,
+        PageSource<BigInteger>.Empty.Instance,
+        PageSource<Fractional>.Empty.Instance,
+        PageSource<Symbol>.Empty.Instance
     );
 
     public abstract BigInteger Extent { get; }
@@ -22,8 +24,6 @@ public abstract class PageSource
 
 public abstract class PageSource<TElement> : PageSource where TElement : struct, IEquatable<TElement>
 {
-    public static readonly new PageSource<TElement> Empty = new EmptyImpl();
-
     public virtual TElement[] Create(Anchor anchor, BigInteger pageId)
     {
         return new TElement[PageSize];
@@ -51,8 +51,17 @@ public abstract class PageSource<TElement> : PageSource where TElement : struct,
         ((Block<TElement>)block).Attach(this);
     }
 
-    sealed class EmptyImpl : PageSource<TElement>
+    public sealed new class Empty : PageSource<TElement>, IResourceSource<TElement, Resource>
     {
+        public static readonly Empty Instance = new();
+
         public override BigInteger Extent => BigInteger.Zero;
+
+        private Empty()
+        {
+
+        }
+
+        static PageSource<TElement> IResourceSource<TElement, Resource>.Create(Resource resource) => Instance;
     }
 }

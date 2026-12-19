@@ -1,5 +1,8 @@
 ﻿using System;
 using System.IO;
+using RelicEngine.Memory;
+using RelicEngine.Resources.Sources;
+using System.Numerics;
 
 namespace RelicEngine.Resources;
 
@@ -41,5 +44,24 @@ public abstract class StreamResource(Func<Stream> factory) : DataResource
             total += read;
         }
         return total;
+    }
+}
+
+public class StreamResource<TInteger, TModular, TFractional, TSymbolic> : StreamResource
+    where TInteger : IResourceSource<BigInteger, DataResource>
+    where TModular : IResourceSource<BigInteger, DataResource>
+    where TFractional : IResourceSource<Fractional, DataResource>
+    where TSymbolic : IResourceSource<Symbol, DataResource>
+{
+    public override Typed<PageSource> Source { get; }
+
+    public StreamResource(Func<Stream> factory) : base(factory)
+    {
+        Source = new(
+            TInteger.Create(this),
+            TModular.Create(this),
+            TFractional.Create(this),
+            TSymbolic.Create(this)
+        );
     }
 }
