@@ -25,6 +25,11 @@ public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IAud
     public Resource? Keyboard => keyboard;
     public Resource? Waves => waves;
 
+    public float Volume {
+        get => waves.Volume;
+        set => waves.Volume = value;
+    }
+
     public bool Initialize(int width, int height)
     {
         if(window != IntPtr.Zero || IsClosed || width > 8192 || height > 8192)

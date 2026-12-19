@@ -18,6 +18,7 @@ internal sealed class WavesResource : Resource, IDisposable
     readonly AudioStreamCallback callback;
     readonly float[] buffer = new float[1024];
     IntPtr stream;
+    float volume = 1;
 
     public WavesResource()
     {
@@ -28,6 +29,21 @@ internal sealed class WavesResource : Resource, IDisposable
     }
 
     public override Typed<PageSource> Source { get; }
+
+    public float Volume {
+        get => volume;
+        set {
+            if(value is not (>= 0 and <= 1))
+            {
+                throw new ArgumentOutOfRangeException(nameof(value), value, "The volume must be between 0 and 1.");
+            }
+            volume = value;
+            if(stream != IntPtr.Zero)
+            {
+                SetAudioStreamGain(stream, volume);
+            }
+        }
+    }
 
     protected override void Acquire()
     {
@@ -48,6 +64,7 @@ internal sealed class WavesResource : Resource, IDisposable
             QuitSubSystem(InitFlags.Audio);
             return;
         }
+        SetAudioStreamGain(stream, volume);
         ResumeAudioStreamDevice(stream);
     }
 

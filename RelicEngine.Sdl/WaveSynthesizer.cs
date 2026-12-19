@@ -74,6 +74,19 @@ public sealed class WaveSynthesizer
         }
     }
 
+    private static Fractional GetPhaseOffset(int frequency)
+    {
+        if(frequency == 0)
+        {
+            return Fractional.Zero;
+        }
+        // SplitMix64 finalizer
+        ulong x = (ulong)frequency * 0x9E3779B97F4A7C15UL;
+        x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9UL;
+        x = (x ^ (x >> 27)) * 0x94D049BB133111EBUL;
+        return new(x ^ (x >> 31));
+    }
+
     public void Render(Span<float> output)
     {
         while(!output.IsEmpty)
@@ -100,6 +113,7 @@ public sealed class WaveSynthesizer
         Array.Clear(real);
         Array.Clear(imaginary);
         long time = center % SampleRate;
+        double power = 0;
         for(int frequency = 0; frequency < Size; frequency++)
         {
             var amplitude = amplitudes[frequency];
@@ -107,11 +121,24 @@ public sealed class WaveSynthesizer
             {
                 continue;
             }
-            // Exact phase at the center, in cycles
-            double phase = 2 * Math.PI * (frequency * time % SampleRate) / SampleRate;
-            double half = (double)amplitude / 2;
+            // Exact phase at the center, fixed offset per bin
+            double cycles = (double)(frequency * time % SampleRate) / SampleRate + (double)GetPhaseOffset(frequency);
+            double phase = 2 * Math.PI * cycles;
+            double value = (double)amplitude;
+            power += value * value;
+            double half = value / 2;
             double bin = (double)frequency * FrameSize / SampleRate;
             AddLobe(bin, half * Math.Cos(phase), half * Math.Sin(phase));
+        }
+        if(power > 1)
+        {
+            // Normalize loudness
+            float gain = (float)(1 / Math.Sqrt(power));
+            for(int k = 0; k <= FrameSize / 2; k++)
+            {
+                real[k] *= gain;
+                imaginary[k] *= gain;
+            }
         }
         fft.InverseNorm(real, imaginary, frame);
         for(int n = -FrameSize / 4; n < FrameSize / 4; n++)
