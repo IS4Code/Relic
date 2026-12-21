@@ -88,7 +88,7 @@ static class Program
             bind(keys, $r:/dev/kbd)
             bind(random, $r:/dev/random)
             bind(waves, $r:/dev/waves)
-            bind(music.score, $r:entertainer.bin)
+            bind(music.score, $r:music/entertainer)
             reset()
             : loop()
         end
@@ -115,6 +115,7 @@ static class Program
 
         reset()
             block(copy, 64000, screen[]:f, blank[]:f)
+            block(copy, 24000, waves[]:f, blank[]:f)
             head = 0
             tail = 0
             body[0] = 32320                     // (50 * 160 + 80) * 4
@@ -228,6 +229,11 @@ static class Program
         end
         """;
 
+    static Func<Stream> EmbeddedResource(string name)
+    {
+        return () => typeof(Program).Assembly.GetManifestResourceStream(name) ?? Stream.Null;
+    }
+
     static void Main()
     {
         var assembler = new RelicAssembler();
@@ -238,7 +244,7 @@ static class Program
         media.Volume = 0.1f;
         var fiber = new Fiber(program.EntryPoint!) { GraphicsSystem = media, InputSystem = media, AudioSystem = media };
         fiber.ResourceSystem = new ResourceDictionary(fiber) {
-            ["entertainer.bin"] = new ByteFileResource(Path.Combine(AppContext.BaseDirectory, "entertainer.bin"))
+            ["music/entertainer"] = new ByteStreamResource(EmbeddedResource("entertainer.bin"))
         };
         while(!media.IsClosed)
         {

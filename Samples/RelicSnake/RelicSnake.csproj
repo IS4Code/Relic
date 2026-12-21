@@ -15,7 +15,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="entertainer.bin" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="entertainer.bin" LogicalName="entertainer.bin" />
   </ItemGroup>
 
 </Project>
