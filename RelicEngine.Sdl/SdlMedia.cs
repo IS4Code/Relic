@@ -21,6 +21,8 @@ public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IAud
 
     public bool IsClosed { get; private set; }
 
+    public bool Synchronized { get; set; } = true;
+
     public Resource? Screen => screen;
     public Resource? Keyboard => keyboard;
     public Resource? Waves => waves;
@@ -69,7 +71,7 @@ public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IAud
         RenderClear(renderer);
         RenderTexture(renderer, texture, IntPtr.Zero, IntPtr.Zero);
         RenderPresent(renderer);
-        if(!vsync)
+        if(!vsync && Synchronized)
         {
             Delay(16);
         }

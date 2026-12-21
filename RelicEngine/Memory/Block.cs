@@ -12,12 +12,13 @@ public abstract class Block(Anchor anchor)
 {
     public Anchor Anchor => anchor;
 
-    public BigInteger Extent { get; private set; }
+    BigInteger _extent;
+    public BigInteger Extent => Source?.Extent ?? _extent;
     public BigInteger Length => BigInteger.Abs(Extent);
 
     public bool Resize(BigInteger extent)
     {
-        Extent = extent;
+        _extent = extent;
         return true;
     }
 
@@ -38,7 +39,7 @@ public abstract class Block(Anchor anchor)
         {
             source.BindTo(this);
         }
-        Extent = source?.Extent ?? BigInteger.Zero;
+        _extent = BigInteger.Zero;
     }
 
     protected abstract PageSource? GetSource();

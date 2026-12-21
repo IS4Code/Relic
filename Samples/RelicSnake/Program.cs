@@ -1,7 +1,12 @@
 ﻿using System;
 using System.IO;
+using System.Net;
+using System.Threading;
+using System.Threading.Tasks;
 using RelicEngine.Assembler;
 using RelicEngine.Execution;
+using RelicEngine.Media;
+using RelicEngine.Networking;
 using RelicEngine.Resources;
 using RelicEngine.Sdl;
 
@@ -15,6 +20,10 @@ static class Program
             0.0 0.999 0.0 0.999
         end
 
+        yellow[]
+            0.999 0.999 0.0 0.999
+        end
+
         red[]
             0.999 0.0 0.0 0.999
         end
@@ -26,6 +35,9 @@ static class Program
         end
 
         keys[]
+        end
+        
+        keys2[]
         end
 
         random[]
@@ -64,8 +76,11 @@ static class Program
 
         body[16000:i]                           // segment positions, a ring from tail to head
         end
+        
+        body2[16000:i]
+        end
 
-        state[5:i 7:m]
+        state[8:i 10:m]
         end
 
         // Positions are indices of a pixel's red channel
@@ -73,19 +88,26 @@ static class Program
         ti := state[1]:i
         next := state[2]:i                      // head's next position
         step := state[3]:i                      // position change per move
-        apple := state[4]:i
+        step2 := state[4]:i
+        apple := state[5]:i
+        last := state[6]:i                      // step of the last move, 0 at length 1
+        last2 := state[7]:i
         head := state[0]:m16000
         tail := state[1]:m16000
-        frame := state[2]:m5                    // moves when 0
-        moving := state[3]:m2
-        eat := state[4]:m2
-        dead := state[5]:m2
-        taken := state[6]:m2
+        head2 := state[2]:m16000
+        tail2 := state[3]:m16000
+        frame := state[4]:m5                    // moves when 0
+        moving := state[5]:m2
+        eat := state[6]:m2
+        dead := state[7]:m2
+        taken := state[8]:m2
+        turn := state[9]:m2                     // key allowed and pressed
 
         main()
             gr.init(160, 100)
             bind(screen, $r:/dev/screen)
             bind(keys, $r:/dev/kbd)
+            bind(keys2, $r:/dev/kbd/1)
             bind(random, $r:/dev/random)
             bind(waves, $r:/dev/waves)
             bind(music.score, $r:music/entertainer)
@@ -94,10 +116,32 @@ static class Program
         end
 
         loop()
-            keys[79]:m2 ? step = 4              // right
-            keys[80]:m2 ? step = -4             // left
-            keys[81]:m2 ? step = 640            // down
-            keys[82]:m2 ? step = -640           // up
+            turn = last != -4                   // not backwards
+            turn *= keys[79]:m2
+            turn ? step = 4                  // right
+            turn = last != 4                   // not backwards
+            turn *= keys[80]:m2
+            turn ? step = -4                  // left
+            turn = last != -640                   // not backwards
+            turn *= keys[81]:m2
+            turn ? step = 640                  // down
+            turn = last != 640                   // not backwards
+            turn *= keys[82]:m2
+            turn ? step = -640                  // up
+
+            turn = last2 != -4                   // not backwards
+            turn *= keys2[79]:m2
+            turn ? step2 = 4                  // right
+            turn = last2 != 4                   // not backwards
+            turn *= keys2[80]:m2
+            turn ? step2 = -4                  // left
+            turn = last2 != -640                   // not backwards
+            turn *= keys2[81]:m2
+            turn ? step2 = 640                  // down
+            turn = last2 != 640                   // not backwards
+            turn *= keys2[82]:m2
+            turn ? step2 = -640                  // up
+
             frame += 1
             moving = frame == 0
             moving ? move()
@@ -116,15 +160,36 @@ static class Program
         reset()
             block(copy, 64000, screen[]:f, blank[]:f)
             block(copy, 24000, waves[]:f, blank[]:f)
+
+            // Below G2 and harmonics, off the notes
+            waves[95]:f = 0.667
+            waves[190]:f = 0.5
+            waves[285]:f = 0.333
+            waves[380]:f = 0.167
+
             head = 0
             tail = 0
-            body[0] = 32320                     // (50 * 160 + 80) * 4
+            last = 0
+            body[0] = 32200                     // (50 * 160 + 50) * 4
             step = 4
-            block(copy, 4, screen[32320]:f, green[]:f)
+        
+            head2 = 0
+            tail2 = 0
+            last2 = 0
+            body2[0] = 32400                     // (50 * 160 + 100) * 4
+            step2 = -4
+        
+            block(copy, 4, screen[body[0]]:f, green[]:f)
+            block(copy, 4, screen[body2[0]]:f, yellow[]:f)
             : spawn()
         end
 
+        // Green moves and draws first, then yellow
         move()
+            : move.first()
+        end
+
+        move.first()
             hi = head
             next = body[hi] + step
             eat = screen[next]:f > 0.5
@@ -142,17 +207,43 @@ static class Program
             head += 1
             hi = head
             body[hi] = next
+            last = step
+            // Length 1 may turn back
+            turn = head == tail
+            turn ? last = 0
             block(copy, 4, screen[next]:f, green[]:f)
+            eat ? on_eat()
+            : move.second()
+        end
+
+        move.second()
+            hi = head2
+            next = body2[hi] + step2
+            eat = screen[next]:f > 0.5
+            // Tail moves unless eating
+            ti = tail2
+            eat ? : advance2()
+            block(copy, 4, screen[body2[ti]]:f, blank[]:f)
+            tail2 += 1
+            : advance2()
+        end
+
+        advance2()
+            dead = screen[next + 1]:f > 0.5
+            dead ? : on_dead()
+            head2 += 1
+            hi = head2
+            body2[hi] = next
+            last2 = step2
+            // Length 1 may turn back
+            turn = head2 == tail2
+            turn ? last2 = 0
+            block(copy, 4, screen[next]:f, yellow[]:f)
             eat ? : on_eat()
             :
         end
 
         on_dead()
-            // Below G2 and harmonics, off the notes
-            waves[95]:f = 0.667
-            waves[190]:f = 0.5
-            waves[285]:f = 0.333
-            waves[380]:f = 0.167
             : reset()
         end
 
@@ -234,21 +325,69 @@ static class Program
         return () => typeof(Program).Assembly.GetManifestResourceStream(name) ?? Stream.Null;
     }
 
-    static void Main()
+    static int Main(string[] args)
     {
+        IPEndPoint? endPoint = null;
+        int players = 1;
+        bool server = args.Length > 0 && args[0].Equals("server", StringComparison.OrdinalIgnoreCase);
+        bool client = args.Length > 0 && args[0].Equals("client", StringComparison.OrdinalIgnoreCase);
+        if(
+            (args.Length > 0 || server || client) &&
+            (args.Length != 3 || !(server || client) || !IPEndPoint.TryParse(args[1], out endPoint) || !Int32.TryParse(args[2], out players) || players < 1 || players > UInt16.MaxValue)
+        )
+        {
+            Console.Error.WriteLine("Usage: RelicSnake [server|client <IP:port> <number of players>]");
+            return 1;
+        }
+
         var assembler = new RelicAssembler();
         var program = assembler.Program;
         assembler.Assemble(new StringReader(source));
         assembler.Finish();
         using var media = new SdlMedia("RelicSnake");
         media.Volume = 0.1f;
-        var fiber = new Fiber(program.EntryPoint!) { GraphicsSystem = media, InputSystem = media, AudioSystem = media };
+
+        NetworkMedia? network = null;
+        int seed = Random.Shared.Next();
+        using var cancellation = new CancellationTokenSource();
+        if(server)
+        {
+            var listener = new Server(endPoint!);
+            _ = Task.Run(listener.Run);
+            Console.WriteLine($"Waiting for {players - 1} peers on {endPoint}");
+            listener.WaitForPeers(players - 1).GetAwaiter().GetResult();
+            seed = listener.Seed;
+            network = new ServerMedia(media, media, media, listener);
+        }
+        else if(client)
+        {
+            var connection = Client.Connect(endPoint!).GetAwaiter().GetResult();
+            if(connection.PeerId >= players)
+            {
+                Console.Error.WriteLine($"Server assigned peer {connection.PeerId}, more than {players} players.");
+                return 1;
+            }
+            _ = Task.Run(() => connection.Run(cancellation.Token));
+            // The server frames synchronize
+            media.Synchronized = false;
+            seed = connection.Seed;
+            network = new ClientMedia(media, media, media, connection);
+        }
+
+        var fiber = new Fiber(program.EntryPoint!) {
+            GraphicsSystem = network ?? media as IGraphicsSystem,
+            InputSystem = network ?? media as IInputSystem,
+            AudioSystem = network ?? media as IAudioSystem
+        };
+        fiber.RandomFactory = () => new Random(seed);
         fiber.ResourceSystem = new ResourceDictionary(fiber) {
             ["music/entertainer"] = new ByteStreamResource(EmbeddedResource("entertainer.bin"))
         };
-        while(!media.IsClosed)
+        while(!media.IsClosed && network is not { IsClosed: true })
         {
             fiber.Run();
         }
+        cancellation.Cancel();
+        return 0;
     }
 }
