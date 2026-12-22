@@ -17,10 +17,11 @@ partial class RelicAssembler
     readonly Dictionary<string, List<UnresolvedBinding>> unresolved = new();
     string? scopeName;
 
-    public RelicAssembler()
-    {
-        BindDefinition("true".AsMemory(), ModularToBinding(BigInteger.One, 2));
-        BindDefinition("false".AsMemory(), ModularToBinding(BigInteger.Zero, 2));
+    ValueTuple Bindings {
+        init {
+            BindDefinition("true".AsMemory(), ModularToBinding(BigInteger.One, 2));
+            BindDefinition("false".AsMemory(), ModularToBinding(BigInteger.Zero, 2));
+        }
     }
 
     private void EnterScope(string name)

@@ -1,4 +1,5 @@
 ﻿using System;
+using System.IO;
 using RelicEngine.Memory;
 
 namespace RelicEngine.Resources;
@@ -8,6 +9,21 @@ public abstract class Resource
     int references;
 
     public abstract Typed<PageSource> Source { get; }
+
+    public virtual bool IsSingleton => true;
+
+    public virtual bool WasModified {
+        get {
+            foreach(var (_, source) in Source)
+            {
+                foreach(var _ in source.GetModifiedPages())
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
 
     public Resource Open()
     {
@@ -37,6 +53,16 @@ public abstract class Resource
     }
 
     protected virtual void Release()
+    {
+
+    }
+
+    protected internal virtual void Save(BinaryWriter writer)
+    {
+
+    }
+
+    protected internal virtual void Load(BinaryReader reader)
     {
 
     }

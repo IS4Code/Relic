@@ -282,7 +282,7 @@ public abstract class Executor(LogicalMemory memory) : Environment(memory)
         }
         if(symbol == Symbol.Null)
         {
-            Memory.Bind(anchor, null);
+            Memory.Unbind(anchor);
             return;
         }
         if(symbol.Value is not ResourcePath path || ResourceSystem is not { } system || !system.TryOpen(path, out var resource))
@@ -298,7 +298,7 @@ public abstract class Executor(LogicalMemory memory) : Environment(memory)
             {
                 bits = Math.Max(bits, source.Extent.GetBitLength());
             }
-            bound = Acquire(Resource.IntegerBits, bits) && Memory.Bind(anchor, resource);
+            bound = Acquire(Resource.IntegerBits, bits) && Memory.Bind(anchor, path.Path, resource);
         }
         finally
         {

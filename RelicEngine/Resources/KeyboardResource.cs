@@ -9,7 +9,7 @@ public class KeyboardResource : Resource
 {
     public const int DefaultLength = 512;
 
-    bool[] state;
+    readonly bool[] state;
     public int Length => state.Length;
 
     public KeyboardResource(int length = DefaultLength)
@@ -24,18 +24,14 @@ public class KeyboardResource : Resource
 
     public void Update(ReadOnlySpan<bool> keyState)
     {
-        if(keyState.Length > state.Length)
-        {
-            Array.Resize(ref state, keyState.Length);
-        }
-
-        keyState.CopyTo(state);
+        int length = Math.Min(keyState.Length, state.Length);
+        keyState.Slice(0, length).CopyTo(state);
+        state.AsSpan(length).Clear();
     }
 
     public void Update(KeyboardResource other)
     {
-        Array.Resize(ref state, other.state.Length);
-        other.state.CopyTo(state, 0);
+        Update(other.state);
     }
 
     public void Read(Span<bool> keyState)
@@ -45,21 +41,12 @@ public class KeyboardResource : Resource
 
     public void Switch<TNumber>(ReadOnlySpan<TNumber> keyIndices) where TNumber : IBinaryInteger<TNumber>, IMinMaxValue<TNumber>, IConvertible
     {
-        TNumber maximum = TNumber.Zero;
         foreach(var key in keyIndices)
         {
-            maximum = TNumber.Max(maximum, key);
-        }
-
-        int length = maximum.ToInt32(CultureInfo.InvariantCulture) + 1;
-        if(length > state.Length)
-        {
-            Array.Resize(ref state, length);
-        }
-
-        foreach(var key in keyIndices)
-        {
-            state[key.ToInt32(CultureInfo.InvariantCulture)] ^= true;
+            if(key >= TNumber.Zero && key < TNumber.CreateSaturating(state.Length))
+            {
+                state[key.ToInt32(CultureInfo.InvariantCulture)] ^= true;
+            }
         }
     }
 
@@ -67,10 +54,10 @@ public class KeyboardResource : Resource
     {
         int numChanged = 0;
 
-        for(int i = 0; i < keyState.Length; i++)
+        for(int i = 0; i < state.Length; i++)
         {
-            bool previousState = i < Length ? state[i] : false;
-            if(keyState[i] != previousState)
+            bool newState = i < keyState.Length && keyState[i];
+            if(newState != state[i])
             {
                 keyIndices[numChanged++] = TNumber.CreateChecked(i);
             }
@@ -85,9 +72,9 @@ public class KeyboardResource : Resource
 
     public int FindDiffersAt(ReadOnlySpan<bool> keys, int startAt = 0)
     {
-        for(int i = startAt; i < keys.Length && i < state.Length; i++)
+        for(int i = startAt; i < state.Length; i++)
         {
-            if(keys[i] != state[i])
+            if((i < keys.Length && keys[i]) != state[i])
             {
                 return i;
             }

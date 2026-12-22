@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using RelicEngine.Memory;
@@ -8,10 +9,13 @@ namespace RelicEngine.Execution;
 
 public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
 {
+    Anchor entryPoint = entryPoint;
     readonly List<Frame> callStack = new();
     Frame frame;
     // Count of entered functions
     long entered;
+    // Dispatched instruction not finished yet
+    bool completing;
     bool modulusChecked;
 
     public int CallDepth => callStack.Count;
@@ -20,13 +24,13 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
     public void Run()
     {
         Interrupted = false;
+        if(!CheckModulus())
+        {
+            ThrowDeferred();
+            return;
+        }
         if(frame.Code is null)
         {
-            if(!CheckModulus())
-            {
-                ThrowDeferred();
-                return;
-            }
             // First execution - start at entry point
             Enter(entryPoint, null);
         }
@@ -78,6 +82,7 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
     {
         // Pending repetitions belong to the aborted instruction
         frame.Repetition = null;
+        completing = false;
         if(frame.Returning)
         {
             Return();
@@ -86,9 +91,10 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
 
     private bool StepInstruction(Anchor current)
     {
-        if(frame.Repetition is not null)
+        if(completing || frame.Repetition is not null)
         {
-            // Returned from a repeated call
+            // Returned from a repeated call or restored
+            completing = false;
             Resume();
             return true;
         }
@@ -144,10 +150,12 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
 
         frame.Returning = instruction.Returning;
         var before = entered;
+        completing = true;
         Dispatch(instruction.OpCode, CollectionsMarshal.AsSpan(operandsBuffer));
         if(entered == before)
         {
             // Still the same function
+            completing = false;
             Resume();
         }
         return true;
@@ -334,6 +342,7 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
     private void Enter(Anchor target, Arguments? arguments)
     {
         frame = new() { Code = target, Arguments = arguments };
+        completing = false;
         entered++;
     }
 
@@ -526,19 +535,123 @@ public class Fiber(Anchor entryPoint) : Executor(entryPoint.Memory)
         }
     }
 
+    internal FiberState Capture()
+    {
+        var calls = ImmutableArray.CreateBuilder<FrameState>(callStack.Count);
+        foreach(var suspended in callStack)
+        {
+            calls.Add(Capture(suspended));
+        }
+        return new(entryPoint, Capture(frame), calls.MoveToImmutable(), completing);
+    }
+
+    private static FrameState Capture(Frame frame)
+    {
+        ArgumentsState? arguments = null;
+        if(frame.Arguments is { } current)
+        {
+            var values = ImmutableArray.CreateBuilder<ArgumentState>(current.Values.Length);
+            foreach(var (source, slot) in current.Values)
+            {
+                values.Add(new(source, slot));
+            }
+            arguments = new(current.Stack, current.PushedSize, values.MoveToImmutable());
+        }
+        return new(frame.Code, frame.CodeIndex, arguments, frame.Returning, Capture(frame.Repetition));
+    }
+
+    private static RepetitionState? Capture(Repetition? repetition)
+    {
+        if(repetition is null)
+        {
+            return null;
+        }
+        return new(repetition.Target, repetition.Count, repetition.Index, repetition.Original.ToImmutableArray(), Capture(repetition.Outer));
+    }
+
+    internal void Restore(FiberState state)
+    {
+        CheckAnchor(state.EntryPoint);
+        var restored = Restore(state.Frame);
+        var calls = new List<Frame>(state.CallStack.Length);
+        foreach(var suspended in state.CallStack)
+        {
+            calls.Add(Restore(suspended));
+        }
+        entryPoint = state.EntryPoint;
+        frame = restored;
+        callStack.Clear();
+        callStack.AddRange(calls);
+        completing = state.Completing;
+        modulusChecked = false;
+        // Current instruction is over
+        entered++;
+    }
+
+    private Frame Restore(FrameState state)
+    {
+        // Code and stack may be of another memory
+        Arguments? arguments = null;
+        if(state.Arguments is { } current)
+        {
+            var values = new Argument[current.Values.Length];
+            for(int i = 0; i < values.Length; i++)
+            {
+                var (source, slot) = current.Values[i];
+                if(source is { } address)
+                {
+                    CheckAnchor(address.Block.Anchor);
+                }
+                CheckAnchor(slot.Block.Anchor);
+                values[i] = new(source, slot);
+            }
+            arguments = new(current.Stack, values) { PushedSize = current.PushedSize };
+        }
+        return new() {
+            Code = state.Code,
+            CodeIndex = state.CodeIndex,
+            Arguments = arguments,
+            Returning = state.Returning,
+            Repetition = Restore(state.Repetition)
+        };
+    }
+
+    private static Repetition? Restore(RepetitionState? state)
+    {
+        if(state is null)
+        {
+            return null;
+        }
+        if(state.Index.Sign < 0 || state.Index > BigInteger.Abs(state.Count))
+        {
+            throw new ArgumentException("The repetition index must be between 0 and the count.", nameof(state));
+        }
+        return new(state.Target, state.Count, state.Operands.AsSpan().ToArray(), Restore(state.Outer), state.Index);
+    }
+
+    private void CheckAnchor(Anchor anchor)
+    {
+        if(anchor.Memory != Memory)
+        {
+            throw new ArgumentException("The state must refer to anchors of the fiber's memory.", nameof(anchor));
+        }
+    }
+
     readonly record struct Argument(PhysicalAddress? Source, PhysicalAddress Slot);
     sealed record Arguments(Anchor Stack, Argument[] Values)
     {
         public Typed<BigInteger> PushedSize;
     }
 
-    sealed class Repetition(Symbol target, BigInteger count, LogicalAddress[] operands, Repetition? outer)
+    sealed class Repetition(Symbol target, BigInteger count, LogicalAddress[] operands, Repetition? outer, BigInteger index = default)
     {
         readonly LogicalAddress[] current = new LogicalAddress[operands.Length];
-        BigInteger index;
 
         public Symbol Target => target;
+        public BigInteger Count => count;
+        public BigInteger Index => index;
         public Repetition? Outer => outer;
+        public ReadOnlySpan<LogicalAddress> Original => operands;
         public ReadOnlySpan<LogicalAddress> Operands => current;
 
         public bool MoveNext()

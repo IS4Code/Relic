@@ -1,4 +1,6 @@
-﻿using System.ComponentModel;
+﻿using System;
+using System.Collections.Generic;
+using System.ComponentModel;
 using System.Numerics;
 using RelicEngine.Resources;
 
@@ -11,7 +13,11 @@ public class Anchor
     public Anchor Left { get; internal set; }
     public Anchor Right { get; internal set; }
 
+    public AnchorFlags Flags =>
+        (Resource != null) ? AnchorFlags.BoundToResource : 0;
+
     public Resource? Resource { get; internal set; }
+    internal LinkedListNode<Anchor>? BoundNode { get; set; }
 
     public Anchor(LogicalMemory memory)
     {
@@ -43,6 +49,13 @@ public class Anchor
         _symbolicBlock?.Extent ?? BigInteger.Zero
     );
 
+    public Typed<Block?> Blocks => new(
+        _integerBlock,
+        _modularBlock,
+        _fractionalBlock,
+        _symbolicBlock
+    );
+
     public void Clear()
     {
         (_integerBlock, _modularBlock, _fractionalBlock, _symbolicBlock) = (null, null, null, null);
@@ -63,4 +76,11 @@ public class Anchor
     };
 
     public sealed override int GetHashCode() => base.GetHashCode();
+}
+
+[Flags]
+public enum AnchorFlags
+{
+    None = 0,
+    BoundToResource = 1
 }

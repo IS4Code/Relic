@@ -13,15 +13,20 @@ public abstract class ResourceSystem
 
 public class StandardResources : ResourceSystem
 {
+    public const string RandomPath = "/dev/random";
+    public const string ScreenPath = "/dev/screen";
+    public const string KeyboardPath = "/dev/kbd";
+    public const string WavesPath = "/dev/waves";
+
     readonly Dictionary<string, Func<int, Resource?>> resources;
 
     public StandardResources(Execution.Environment environment)
     {
         resources = new(StringComparer.OrdinalIgnoreCase) {
-            { "/dev/random", peerId => peerId == 0 ? new RandomResource(PageSource.PageSize, environment.RandomFactory()) : null },
-            { "/dev/screen", peerId => environment.GraphicsSystem?.GetScreen(peerId) },
-            { "/dev/kbd", peerId => environment.InputSystem?.GetKeyboard(peerId) },
-            { "/dev/waves", peerId => environment.AudioSystem?.GetWaves(peerId) }
+            { RandomPath, peerId => peerId == 0 ? new RandomResource(PageSource.PageSize, new Xoshiro256Random(environment.RandomSeed)) : null },
+            { ScreenPath, peerId => environment.GraphicsSystem?.GetScreen(peerId) },
+            { KeyboardPath, peerId => environment.InputSystem?.GetKeyboard(peerId) },
+            { WavesPath, peerId => environment.AudioSystem?.GetWaves(peerId) }
         };
     }
 

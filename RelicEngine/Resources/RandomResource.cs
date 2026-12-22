@@ -1,17 +1,38 @@
 ﻿using System;
 using System.Buffers;
+using System.IO;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using RelicEngine.Memory;
 
 namespace RelicEngine.Resources;
 
-public sealed class RandomResource(BigInteger extent, Random random) : Resource
+public sealed class RandomResource(BigInteger extent, Xoshiro256Random random) : Resource
 {
     public override Typed<PageSource> Source { get; } = PageSource.Empty with {
         Modular = new ModularSource(extent, random),
         Fractional = new FractionalSource(extent, random)
     };
+
+    public override bool IsSingleton => false;
+
+    protected internal override void Save(BinaryWriter writer)
+    {
+        foreach(var item in random.State)
+        {
+            writer.Write(item);
+        }
+    }
+
+    protected internal override void Load(BinaryReader reader)
+    {
+        Xoshiro256Random.StateData state = default;
+        for(int i = 0; i < Xoshiro256Random.StateData.Length; i++)
+        {
+            state[i] = reader.ReadUInt64();
+        }
+        random.State = state;
+    }
 
     sealed class FractionalSource(BigInteger extent, Random random) : PageSource<Fractional>
     {

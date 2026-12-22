@@ -32,6 +32,13 @@ bind(random, $r:/dev/random)
 - **Drawing** copies a 4-channel colour with `block(copy, 4, screen[pos]:f, green[]:f)`. Erasing copies the first pixel of `blank[]`, a zeroed buffer as big as the screen, and `reset` clears the screen by copying all of `blank[]` over it.
 - **Apples.** `spawn` reads `random[0]:m16000`, a random pixel number, and multiplies it by 4. It tries again if that pixel is part of the snake.
 
+### Saving
+
+F5 saves the game and F9 loads a save, each through a file dialog (Relic savegames, `.rsv`). Saving works only in single-player mode.
+
+- **Saving.** `loop` calls `env.save(loaded)` in the first frame F5 is down (the previous state is kept in `saving`). The engine writes 1 into `loaded`, takes a snapshot of the whole machine (memory, the devices' state, the random generator and where the code continues), then writes 0 and asks for a file. So the game continues after a save with `loaded` = 0.
+- **Loading.** `env.load()` replaces everything with the saved snapshot, so the code continues right after the `env.save` that made it, now with `loaded` = 1. Snake uses the flag to count F9 as already down, which stops a held F9 from loading again in the next frame.
+
 ## Glitches
 
 Relic is built so that anomalous operations never crash. Instead they do something consistent, which turns bugs into glitches. Snake has no bounds checks, so a position outside the screen is still a valid index. It wraps around Relic's memory, which is a ring of all anchors in declaration order. All fractionals of the program form one ring of 132107 elements. Relative to the start of `screen`:

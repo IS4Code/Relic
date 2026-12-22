@@ -1,13 +1,14 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using RelicEngine.Memory;
-using RelicEngine.Resources;
 using static SDL3.SDL;
 
 namespace RelicEngine.Sdl;
 
-internal sealed class ScreenResource : Resource
+internal sealed class ScreenResource : MediaResource
 {
     readonly Surface surface;
 
@@ -23,7 +24,21 @@ internal sealed class ScreenResource : Resource
 
     private unsafe Span<byte> Bytes => new((void*)surface.Pixels, surface.Pitch * surface.Height);
 
-    private long Length => (long)surface.Width * surface.Height * 4;
+    protected override long Length => (long)surface.Width * surface.Height * 4;
+
+    protected override void Save(BinaryWriter writer)
+    {
+        writer.Write7BitEncodedInt(surface.Width);
+        writer.Write7BitEncodedInt(surface.Height);
+    }
+
+    protected override void Load(BinaryReader reader)
+    {
+        if(reader.Read7BitEncodedInt() != surface.Width || reader.Read7BitEncodedInt() != surface.Height)
+        {
+            throw new InvalidDataException("The screen has a different size.");
+        }
+    }
 
     private int GetOffset(long index)
     {
@@ -34,6 +49,8 @@ internal sealed class ScreenResource : Resource
     sealed class ChannelSource(ScreenResource screen) : PageSource<Fractional>
     {
         public override BigInteger Extent => screen.Length;
+
+        public override IEnumerable<BigInteger> GetModifiedPages() => screen.GetActivePages();
 
         public override void Sync(Anchor anchor, BigInteger pageId, Fractional[] page, int start, int length)
         {

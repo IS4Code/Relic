@@ -8,6 +8,7 @@ namespace RelicEngine.Resources.Sources;
 public abstract class SharedPageSource<TElement> : PageSource<TElement> where TElement : struct, IEquatable<TElement>
 {
     readonly Dictionary<BigInteger, (TElement[] Page, int References)> pages = new();
+    readonly HashSet<BigInteger> modified = new();
 
     protected abstract void Load(BigInteger pageId, Span<TElement> page);
 
@@ -27,6 +28,22 @@ public abstract class SharedPageSource<TElement> : PageSource<TElement> where TE
         }
     }
 
+    public override void Flush(Anchor anchor, BigInteger pageId, TElement[] page, int start, int length)
+    {
+        lock(pages)
+        {
+            modified.Add(pageId);
+        }
+    }
+
+    public override IEnumerable<BigInteger> GetModifiedPages()
+    {
+        lock(pages)
+        {
+            return [.. modified];
+        }
+    }
+
     public sealed override void Drop(Anchor anchor, BigInteger pageId, TElement[] page)
     {
         lock(pages)
@@ -35,7 +52,7 @@ public abstract class SharedPageSource<TElement> : PageSource<TElement> where TE
             {
                 throw new ArgumentException("The page was not created by this source.", nameof(page));
             }
-            if(entry.References == 1)
+            if(entry.References == 1 && !modified.Contains(pageId))
             {
                 pages.Remove(pageId);
             }

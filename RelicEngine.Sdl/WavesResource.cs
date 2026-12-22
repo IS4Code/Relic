@@ -1,13 +1,13 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using RelicEngine.Memory;
-using RelicEngine.Resources;
 using static SDL3.SDL;
 
 namespace RelicEngine.Sdl;
 
-internal sealed class WavesResource : Resource, IDisposable
+internal sealed class WavesResource : MediaResource, IDisposable
 {
     static readonly AudioFormat format =
         BitConverter.IsLittleEndian
@@ -20,11 +20,13 @@ internal sealed class WavesResource : Resource, IDisposable
     IntPtr stream;
     float volume = 1;
 
+    protected override long Length => synthesizer.Size;
+
     public WavesResource()
     {
         callback = Fill;
         Source = PageSource.Empty with {
-            Fractional = new AmplitudeSource(synthesizer)
+            Fractional = new AmplitudeSource(this)
         };
     }
 
@@ -96,9 +98,12 @@ internal sealed class WavesResource : Resource, IDisposable
         }
     }
 
-    sealed class AmplitudeSource(WaveSynthesizer synthesizer) : PageSource<Fractional>
+    sealed class AmplitudeSource(WavesResource waves) : PageSource<Fractional>
     {
-        public override BigInteger Extent => synthesizer.Size;
+        WaveSynthesizer synthesizer => waves.synthesizer;
+        public override BigInteger Extent => waves.Length;
+
+        public override IEnumerable<BigInteger> GetModifiedPages() => waves.GetActivePages();
 
         public override void Sync(Anchor anchor, BigInteger pageId, Fractional[] page, int start, int length)
         {

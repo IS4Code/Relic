@@ -12,7 +12,7 @@ namespace RelicEngine.Assembler;
 
 public partial class RelicAssembler
 {
-    public Program Program { get; } = new();
+    public Program Program { get; }
 
     bool blockComment;
     Anchor? activeAnchor;
@@ -25,6 +25,18 @@ public partial class RelicAssembler
         Top,
         Function,
         Array
+    }
+
+    public RelicAssembler() : this(new())
+    {
+
+    }
+
+    public RelicAssembler(Program program)
+    {
+        Bindings = default;
+
+        Program = program;
     }
 
     const RegexOptions regexOptions = RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture | RegexOptions.Singleline;

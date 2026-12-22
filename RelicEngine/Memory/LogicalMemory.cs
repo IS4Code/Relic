@@ -5,23 +5,26 @@ using RelicEngine.Resources;
 
 namespace RelicEngine.Memory;
 
-public class LogicalMemory
+public class LogicalMemory : ResourceManager
 {
-    readonly Anchor origin;
+    internal Anchor Origin { get; }
 
     // TODO Fibers
     Typed<BigInteger> size;
     Typed<BigInteger> boundSize;
+    // In binding order
+    readonly LinkedList<Anchor> boundAnchors = new();
 
     public Typed<BigInteger> Size => size;
     public Typed<BigInteger> BoundSize => boundSize;
+    internal IEnumerable<Anchor> BoundAnchors => boundAnchors;
 
     public LogicalMemory()
     {
-        origin = new Anchor(this);
+        Origin = new Anchor(this);
     }
 
-    public BigInteger CommonModulus { get; private set; } = 1;
+    public BigInteger CommonModulus { get; internal set; } = 1;
 
     public void RegisterModulus(BigInteger mod)
     {
@@ -30,21 +33,38 @@ public class LogicalMemory
 
     public void Clear()
     {
-        for(var anchor = origin.Right; anchor != origin; anchor = anchor.Right)
+        while(boundAnchors.First is { } node)
         {
-            // Unbind all bound anchors
-            if(anchor.Resource is not null)
-            {
-                Bind(anchor, null);
-            }
+            Unbind(node.Value);
         }
-        origin.Left = origin.Right = origin;
-        origin.Clear();
+        ClearResources();
+        Origin.Left = Origin.Right = Origin;
+        Origin.Clear();
+        size = default;
+        boundSize = default;
+    }
+
+    internal void Link(Anchor anchor)
+    {
+        if(anchor.Memory != this || anchor == Origin || anchor.Left != anchor || anchor.Right != anchor)
+        {
+            throw new ArgumentException("The anchor must be a detached anchor of this memory.", nameof(anchor));
+        }
+        // Appended like a new anchor
+        var previous = Origin.Left;
+        anchor.Left = previous;
+        anchor.Right = Origin;
+        previous.Right = anchor;
+        Origin.Left = anchor;
+        foreach(var (type, length) in anchor.Length)
+        {
+            size[type] += length;
+        }
     }
 
     public Anchor AddAnchor()
     {
-        return AddAnchor(origin.Left);
+        return AddAnchor(Origin.Left);
     }
 
     public Anchor AddAnchor(Anchor previous)
@@ -59,28 +79,42 @@ public class LogicalMemory
         return anchor;
     }
 
-    public bool Bind(Anchor anchor, Resource? resource)
+    public bool Unbind(Anchor anchor)
     {
         if(anchor.Memory != this)
         {
             return false;
         }
-        if(resource == null)
+        foreach(var (type, length) in anchor.Length)
         {
-            // Unbind
-            foreach(var (type, length) in anchor.Length)
+            var block = anchor[type];
+            if(block.Source is not null)
             {
-                var block = anchor[type];
-                if(block.Source is not null)
-                {
-                    boundSize[type] -= length;
-                }
-                block.Bind(null);
-                size[type] += block.Length - length;
+                boundSize[type] -= length;
             }
-            anchor.Resource?.Close();
-            anchor.Resource = null;
-            return true;
+            block.Bind(null);
+            size[type] += block.Length - length;
+        }
+        var unbound = anchor.Resource;
+        unbound?.Close();
+        anchor.Resource = null;
+        if(anchor.BoundNode is { } node)
+        {
+            boundAnchors.Remove(node);
+            anchor.BoundNode = null;
+        }
+        if(unbound is not null)
+        {
+            UnregisterResource(unbound);
+        }
+        return true;
+    }
+
+    public bool Bind(Anchor anchor, string path, Resource resource)
+    {
+        if(anchor.Memory != this)
+        {
+            return false;
         }
         var sources = resource.Source;
         foreach(var (type, source) in sources)
@@ -90,6 +124,7 @@ public class LogicalMemory
                 throw new InvalidCastException($"The resource's {type} source has a wrong element type.");
             }
         }
+        RegisterResource(path, resource);
         foreach(var (type, length) in anchor.Length)
         {
             var block = anchor[type];
@@ -102,8 +137,19 @@ public class LogicalMemory
             size[type] += block.Length - length;
             boundSize[type] += block.Length;
         }
-        anchor.Resource?.Close();
+        var replaced = anchor.Resource;
+        replaced?.Close();
         anchor.Resource = resource;
+        // Newest binding last
+        if(anchor.BoundNode is { } previous)
+        {
+            boundAnchors.Remove(previous);
+        }
+        anchor.BoundNode = boundAnchors.AddLast(anchor);
+        if(replaced is not null)
+        {
+            UnregisterResource(replaced);
+        }
         return true;
     }
 

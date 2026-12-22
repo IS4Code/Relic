@@ -12,6 +12,8 @@ public abstract class Block(Anchor anchor)
 {
     public Anchor Anchor => anchor;
 
+    internal abstract PhysicalMemory Memory { get; }
+
     BigInteger _extent;
     public BigInteger Extent => Source?.Extent ?? _extent;
     public BigInteger Length => BigInteger.Abs(Extent);
@@ -74,6 +76,7 @@ public abstract class Block(Anchor anchor)
 public sealed class Block<TElement>(Anchor anchor) : Block(anchor) where TElement : struct, IEquatable<TElement>
 {
     readonly PhysicalMemory<TElement> memory = new(anchor);
+    internal override PhysicalMemory Memory => memory;
 
     public TElement Read(BigInteger index) => memory.Read(index);
     public void Write(BigInteger index, TElement value) => memory.Write(index, value);

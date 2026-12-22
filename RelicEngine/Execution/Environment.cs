@@ -17,6 +17,7 @@ public abstract class Environment(LogicalMemory memory)
     public IGraphicsSystem? GraphicsSystem { get; set; }
     public IInputSystem? InputSystem { get; set; }
     public IAudioSystem? AudioSystem { get; set; }
+    public IStorageSystem? StorageSystem { get; set; }
 
     public BigInteger? CyclesLimit { get; set; }
     public BigInteger? MemoryLimit { get; set; }
@@ -27,7 +28,9 @@ public abstract class Environment(LogicalMemory memory)
 
     public LimitAction DefaultLimitAction { get; set; } = LimitAction.Ignore;
 
-    public Func<Random> RandomFactory { get; set; } = () => new();
+    public ulong RandomSeed { get; set; } = unchecked((ulong)Random.Shared.NextInt64(Int64.MinValue, Int64.MaxValue));
+
+    public Guid AppId { get; set; }
 
     public event LimitHandler? LimitExceeded;
 

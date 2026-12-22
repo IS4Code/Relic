@@ -1,12 +1,15 @@
 ﻿using System;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using RelicEngine.Media;
 using RelicEngine.Resources;
+using RelicEngine.Storage;
 using static SDL3.SDL;
 
 namespace RelicEngine.Sdl;
 
-public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IAudioSystem, IDisposable
+public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IAudioSystem, IStorageSystem, IDisposable
 {
     static readonly PixelFormat format =
         BitConverter.IsLittleEndian
@@ -84,6 +87,62 @@ public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IAud
         }
         keyboard.Update(GetKeyboardState(out _));
         return !IsClosed;
+    }
+
+    public Stream? CreateSave()
+    {
+        if(PickFile(true) is not { } path)
+        {
+            return null;
+        }
+        if(!Path.HasExtension(path))
+        {
+            path += "." + Savegame.Extension;
+        }
+        return File.Create(path);
+    }
+
+    public Stream? OpenSave()
+    {
+        return PickFile(false) is { } path ? File.OpenRead(path) : null;
+    }
+
+    private string? PickFile(bool save)
+    {
+        if(IsClosed)
+        {
+            return null;
+        }
+
+        string? path = null;
+
+        using var finished = new ManualResetEventSlim();
+        DialogFileCallback callback = (userdata, files, filter) => {
+            if(files != IntPtr.Zero && Marshal.ReadIntPtr(files) is var first && first != IntPtr.Zero)
+            {
+                path = Marshal.PtrToStringUTF8(first);
+            }
+            finished.Set();
+        };
+
+        using var filter = new DialogFileFilter("Relic savegame", Savegame.Extension);
+        var filters = new[] { filter };
+        if(save)
+        {
+            ShowSaveFileDialog(callback, IntPtr.Zero, window, filters, filters.Length, null);
+        }
+        else
+        {
+            ShowOpenFileDialog(callback, IntPtr.Zero, window, filters, filters.Length, null, false);
+        }
+        while(!finished.Wait(10))
+        {
+            // Stay responsive
+            PumpEvents();
+        }
+        // Preserve until finished
+        GC.KeepAlive(callback);
+        return path;
     }
 
     public void Dispose()

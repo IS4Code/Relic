@@ -11,7 +11,7 @@ public abstract class FileResource(string path) : DataResource
 {
     SafeFileHandle? handle;
 
-    public string Path => path;
+    public string FilePath => path;
 
     long length;
     public override long Length => length;

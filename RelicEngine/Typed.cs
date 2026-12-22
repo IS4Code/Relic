@@ -8,6 +8,8 @@ namespace RelicEngine;
 
 public struct Typed<T> : IEquatable<Typed<T>>
 {
+    internal const int Length = (int)PrimitiveType.Symbolic + 1;
+
     Elements _elements;
     [UnscopedRef] Span<T> elements => _elements;
 
@@ -52,9 +54,7 @@ public struct Typed<T> : IEquatable<Typed<T>>
     public static bool operator ==(Typed<T> a, Typed<T> b) => a.Equals(b);
     public static bool operator !=(Typed<T> a, Typed<T> b) => !a.Equals(b);
 
-    const int length = (int)PrimitiveType.Symbolic + 1;
-
-    [InlineArray(length)]
+    [InlineArray(Length)]
     internal struct Elements
     {
         T element;
@@ -75,7 +75,7 @@ public struct Typed<T> : IEquatable<Typed<T>>
             index = -1;
         }
 
-        public bool MoveNext() => ++index < length;
+        public bool MoveNext() => ++index < Length;
         public readonly KeyValuePair<PrimitiveType, T> Current => new((PrimitiveType)index, elements[index]);
     }
 }

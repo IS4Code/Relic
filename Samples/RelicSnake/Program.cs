@@ -80,7 +80,7 @@ static class Program
         body2[16000:i]
         end
 
-        state[8:i 10:m]
+        state[8:i 13:m]
         end
 
         // Positions are indices of a pixel's red channel
@@ -102,6 +102,9 @@ static class Program
         dead := state[7]:m2
         taken := state[8]:m2
         turn := state[9]:m2                     // key allowed and pressed
+        saving := state[10]:m2                  // F5 down in the last frame
+        loading := state[11]:m2                 // F9 down in the last frame
+        loaded := state[12]:m2                  // resumed by a load
 
         main()
             gr.init(160, 100)
@@ -116,6 +119,17 @@ static class Program
         end
 
         loop()
+            // Save on F5, load on F9, once per press
+            turn = keys[62]:m2 > saving
+            saving = keys[62]:m2
+            turn ? env.save(loaded)
+            // F9 still down after a load
+            loaded ? loading = 1
+            loaded = 0
+            turn = keys[66]:m2 > loading
+            loading = keys[66]:m2
+            turn ? env.load()
+
             turn = last != -4                   // not backwards
             turn *= keys[79]:m2
             turn ? step = 4                  // right
@@ -325,6 +339,8 @@ static class Program
         return () => typeof(Program).Assembly.GetManifestResourceStream(name) ?? Stream.Null;
     }
 
+    static readonly Guid GameId = new("b08e1a88-7465-41d3-9f96-f1a831958c13");
+
     static int Main(string[] args)
     {
         IPEndPoint? endPoint = null;
@@ -377,9 +393,12 @@ static class Program
         var fiber = new Fiber(program.EntryPoint!) {
             GraphicsSystem = network ?? media as IGraphicsSystem,
             InputSystem = network ?? media as IInputSystem,
-            AudioSystem = network ?? media as IAudioSystem
+            AudioSystem = network ?? media as IAudioSystem,
+            // Saving only alone
+            StorageSystem = network is null ? media : null,
+            AppId = GameId
         };
-        fiber.RandomFactory = () => new Random(seed);
+        fiber.RandomSeed = unchecked((ulong)seed);
         fiber.ResourceSystem = new ResourceDictionary(fiber) {
             ["music/entertainer"] = new ByteStreamResource(EmbeddedResource("entertainer.bin"))
         };

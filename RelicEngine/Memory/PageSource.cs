@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Numerics;
 using RelicEngine.Resources;
 using RelicEngine.Resources.Sources;
@@ -17,6 +18,8 @@ public abstract class PageSource
     );
 
     public abstract BigInteger Extent { get; }
+
+    public virtual IEnumerable<BigInteger> GetModifiedPages() => Array.Empty<BigInteger>();
 
     internal abstract bool CanBindTo(Block block);
     internal abstract void BindTo(Block block);

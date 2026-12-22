@@ -10,6 +10,7 @@ public readonly struct Fractional : IEquatable<Fractional>, IComparable<Fraction
     public static readonly Fractional Zero = default;
     public static readonly Fractional MinValue = Zero;
     public static readonly Fractional MaxValue = new(UInt64.MaxValue);
+    public const int Size = sizeof(ulong);
 
     public ulong Value { get; }
 
