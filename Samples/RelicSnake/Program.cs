@@ -80,7 +80,7 @@ static class Program
         body2[16000:i]
         end
 
-        state[8:i 13:m]
+        state[10:i 13:m]
         end
 
         // Positions are indices of a pixel's red channel
@@ -90,8 +90,10 @@ static class Program
         step := state[3]:i                      // position change per move
         step2 := state[4]:i
         apple := state[5]:i
-        last := state[6]:i                      // step of the last move, 0 at length 1
-        last2 := state[7]:i
+        back := state[6]:i                      // reverse of the last move, 0 at length 1
+        back2 := state[7]:i
+        ahead := state[8]:i                     // step of the last move
+        ahead2 := state[9]:i
         head := state[0]:m16000
         tail := state[1]:m16000
         head2 := state[2]:m16000
@@ -131,29 +133,29 @@ static class Program
             loading = keys[66]:m2
             turn ? env.load()
 
-            turn = last != -4                   // not backwards
+            turn = ahead != 4 != back      // neither forwards nor backwards
             turn *= keys[79]:m2
             turn ? step = 4                  // right
-            turn = last != 4                   // not backwards
+            turn = ahead != -4 != back      // neither forwards nor backwards
             turn *= keys[80]:m2
             turn ? step = -4                  // left
-            turn = last != -640                   // not backwards
+            turn = ahead != 640 != back      // neither forwards nor backwards
             turn *= keys[81]:m2
             turn ? step = 640                  // down
-            turn = last != 640                   // not backwards
+            turn = ahead != -640 != back      // neither forwards nor backwards
             turn *= keys[82]:m2
             turn ? step = -640                  // up
 
-            turn = last2 != -4                   // not backwards
+            turn = ahead2 != 4 != back2      // neither forwards nor backwards
             turn *= keys2[79]:m2
             turn ? step2 = 4                  // right
-            turn = last2 != 4                   // not backwards
+            turn = ahead2 != -4 != back2      // neither forwards nor backwards
             turn *= keys2[80]:m2
             turn ? step2 = -4                  // left
-            turn = last2 != -640                   // not backwards
+            turn = ahead2 != 640 != back2      // neither forwards nor backwards
             turn *= keys2[81]:m2
             turn ? step2 = 640                  // down
-            turn = last2 != 640                   // not backwards
+            turn = ahead2 != -640 != back2      // neither forwards nor backwards
             turn *= keys2[82]:m2
             turn ? step2 = -640                  // up
 
@@ -184,15 +186,17 @@ static class Program
 
             head = 0
             tail = 0
-            last = 0
+            back = 0
             body[0] = 32200                     // (50 * 160 + 50) * 4
             step = 4
+            ahead = 4
         
             head2 = 0
             tail2 = 0
-            last2 = 0
+            back2 = 0
             body2[0] = 32400                     // (50 * 160 + 100) * 4
             step2 = -4
+            ahead2 = -4
         
             block(copy, 4, screen[body[0]]:f, green[]:f)
             block(copy, 4, screen[body2[0]]:f, yellow[]:f)
@@ -222,10 +226,11 @@ static class Program
             head += 1
             hi = head
             body[hi] = next
-            last = step
+            ahead = step
+            back = -step
             // Length 1 may turn back
             turn = head == tail
-            turn ? last = 0
+            turn ? back = 0
             block(copy, 4, screen[next]:f, green[]:f)
             eat ? on_eat()
             : move.second()
@@ -249,10 +254,11 @@ static class Program
             head2 += 1
             hi = head2
             body2[hi] = next
-            last2 = step2
+            ahead2 = step2
+            back2 = -step2
             // Length 1 may turn back
             turn = head2 == tail2
-            turn ? last2 = 0
+            turn ? back2 = 0
             block(copy, 4, screen[next]:f, yellow[]:f)
             eat ? : on_eat()
             :
