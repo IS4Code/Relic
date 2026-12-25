@@ -44,6 +44,26 @@ public class LogicalMemory : ResourceManager
         boundSize = default;
     }
 
+    internal void RefreshSize()
+    {
+        size = default;
+        for(var anchor = Origin.Right; anchor != Origin; anchor = anchor.Right)
+        {
+            foreach(var (type, length) in anchor.Length)
+            {
+                size[type] += length;
+            }
+        }
+        boundSize = default;
+        foreach(var anchor in boundAnchors)
+        {
+            foreach(var (type, length) in anchor.Length)
+            {
+                boundSize[type] += length;
+            }
+        }
+    }
+
     internal void Link(Anchor anchor)
     {
         if(anchor.Memory != this || anchor == Origin || anchor.Left != anchor || anchor.Right != anchor)

@@ -59,7 +59,9 @@ public abstract class NetworkMedia : IGraphicsSystem, IInputSystem, IAudioSystem
         return localKeys;
     }
 
-    public bool Initialize(int width, int height) => graphics.Initialize(width, height);
+    public bool Initialize(int fps, int width, int height, int aspectX, int aspectY) => graphics.Initialize(fps, width, height, aspectX, aspectY);
+
+    public bool Initialize(int sampleRate) => audio.Initialize(sampleRate);
 
     public bool Present()
     {

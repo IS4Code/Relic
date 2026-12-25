@@ -37,7 +37,7 @@ public sealed class WaveSynthesizer
     public WaveSynthesizer(int sampleRate = 48000, int size = 24000)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sampleRate);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(size);
+        ArgumentOutOfRangeException.ThrowIfNegative(size);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(size, sampleRate / 2);
         SampleRate = sampleRate;
         amplitudes = new Fractional[size];

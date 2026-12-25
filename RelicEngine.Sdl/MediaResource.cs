@@ -19,5 +19,13 @@ public abstract class MediaResource : Resource
         }
     }
 
-    protected IEnumerable<BigInteger> GetActivePages() => activePages ??= CreateActivePages().ToArray();
+    protected IEnumerable<BigInteger> GetActivePages()
+    {
+        long count = (Length + PageSource.PageSize - 1) / PageSource.PageSize;
+        if(activePages is null || activePages.Length != count)
+        {
+            activePages = CreateActivePages().ToArray();
+        }
+        return activePages;
+    }
 }

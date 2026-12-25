@@ -9,7 +9,7 @@ public interface IGraphicsSystem
     Resource? GetScreen(int peerId) => peerId == 0 ? Screen : null;
 
     [MemberNotNullWhen(true, nameof(Screen))]
-    bool Initialize(int width, int height);
+    bool Initialize(int fps, int width, int height, int aspectX, int aspectY);
 
     bool Present();
 }

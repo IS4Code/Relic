@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using RelicEngine.Memory;
@@ -14,10 +15,14 @@ internal sealed class WavesResource : MediaResource, IDisposable
         ? AudioFormat.AudioF32LE
         : AudioFormat.AudioF32BE;
 
-    readonly WaveSynthesizer synthesizer = new();
+    public const int MaxSampleRate = 384000;
+
+    WaveSynthesizer synthesizer = new(size: 0);
+    int sampleRate;
     readonly AudioStreamCallback callback;
     readonly float[] buffer = new float[1024];
     IntPtr stream;
+    bool acquired;
     float volume = 1;
 
     protected override long Length => synthesizer.Size;
@@ -47,9 +52,53 @@ internal sealed class WavesResource : MediaResource, IDisposable
         }
     }
 
+    public bool Initialize(int sampleRate)
+    {
+        if(sampleRate < 2 || sampleRate > MaxSampleRate)
+        {
+            return false;
+        }
+        CloseStream();
+        this.sampleRate = sampleRate;
+        var previous = synthesizer;
+        synthesizer = new(sampleRate, sampleRate / 2);
+        int kept = Math.Min(previous.Size, synthesizer.Size);
+        previous.Amplitudes.Slice(0, kept).CopyTo(synthesizer.Amplitudes);
+        if(acquired)
+        {
+            OpenStream();
+        }
+        return true;
+    }
+
+    protected override void Save(BinaryWriter writer)
+    {
+        writer.Write7BitEncodedInt(sampleRate);
+    }
+
+    protected override void Load(BinaryReader reader)
+    {
+        if(reader.Read7BitEncodedInt() != sampleRate)
+        {
+            throw new InvalidDataException("The audio has a different sample rate.");
+        }
+    }
+
     protected override void Acquire()
     {
-        if(!InitSubSystem(InitFlags.Audio))
+        acquired = true;
+        OpenStream();
+    }
+
+    protected override void Release()
+    {
+        acquired = false;
+        CloseStream();
+    }
+
+    private void OpenStream()
+    {
+        if(synthesizer.Size == 0 || !InitSubSystem(InitFlags.Audio))
         {
             // Silent without audio
             return;
@@ -70,12 +119,12 @@ internal sealed class WavesResource : MediaResource, IDisposable
         ResumeAudioStreamDevice(stream);
     }
 
-    protected override void Release()
+    public void Dispose()
     {
-        Dispose();
+        CloseStream();
     }
 
-    public void Dispose()
+    private void CloseStream()
     {
         if(stream != IntPtr.Zero)
         {

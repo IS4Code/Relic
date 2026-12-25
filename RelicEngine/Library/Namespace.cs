@@ -34,7 +34,6 @@ public abstract class Namespace
     public static IReadOnlyDictionary<string, Namespace> All => _all ??= new Namespace[] {
         Global.Instance,
         Strings.Instance,
-        Graphics.Instance,
         Environment.Instance
     }.ToFrozenDictionary(n => n.Name, StringComparer.OrdinalIgnoreCase);
 

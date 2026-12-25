@@ -17,7 +17,8 @@ public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IAud
         : PixelFormat.RGBA8888;
 
     IntPtr window, renderer, texture, surface;
-    bool vsync;
+    int width, height;
+    ulong framePeriod, nextFrame;
     ScreenResource? screen;
     readonly KeyboardResource keyboard = new();
     readonly WavesResource waves = new();
@@ -35,28 +36,59 @@ public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IAud
         set => waves.Volume = value;
     }
 
-    public bool Initialize(int width, int height)
+    public bool Initialize(int fps, int width, int height, int aspectX, int aspectY)
     {
-        if(window != IntPtr.Zero || IsClosed || width > 8192 || height > 8192)
+        if(IsClosed || fps <= 0 || width is <= 0 or > 8192 || height is <= 0 or > 8192 || aspectX <= 0 || aspectY <= 0)
         {
             return false;
         }
-        int scale = Math.Max(1, 960 / width);
-        if(
-            !Init(InitFlags.Video) ||
-            !CreateWindowAndRenderer(title, width * scale, height * scale, WindowFlags.Resizable, out window, out renderer) ||
-            !SetRenderLogicalPresentation(renderer, width, height, RendererLogicalPresentation.IntegerScale) ||
-            (texture = CreateTexture(renderer, format, TextureAccess.Streaming, width, height)) == IntPtr.Zero ||
-            !SetTextureScaleMode(texture, ScaleMode.Nearest) ||
-            !SetTextureBlendMode(texture, BlendMode.None) ||
-            (surface = CreateSurface(width, height, format)) == IntPtr.Zero
-        )
+        if(window == IntPtr.Zero && (!Init(InitFlags.Video) || !CreateWindowAndRenderer(title, width, height, WindowFlags.Resizable, out window, out renderer)))
         {
             throw new InvalidOperationException($"SDL initialization failed: {GetError()}");
         }
-        vsync = SetRenderVSync(renderer, 1);
-        screen = new(surface);
+        if(screen is null || (width, height) != (this.width, this.height))
+        {
+            IntPtr newTexture, newSurface;
+            if(
+                (newTexture = CreateTexture(renderer, format, TextureAccess.Streaming, width, height)) == IntPtr.Zero ||
+                !SetTextureScaleMode(newTexture, ScaleMode.Nearest) ||
+                !SetTextureBlendMode(newTexture, BlendMode.None) ||
+                (newSurface = CreateSurface(width, height, format)) == IntPtr.Zero
+            )
+            {
+                throw new InvalidOperationException($"SDL initialization failed: {GetError()}");
+            }
+            if(screen is null)
+            {
+                screen = new(newSurface);
+            }
+            else
+            {
+                screen.SetSurface(newSurface);
+                DestroySurface(surface);
+                DestroyTexture(texture);
+            }
+            (texture, surface, this.width, this.height) = (newTexture, newSurface, width, height);
+        }
+
+        // Smallest display size
+        int units = Math.Max((width + aspectX - 1) / aspectX, (height + aspectY - 1) / aspectY);
+        int displayWidth = checked(aspectX * units), displayHeight = checked(aspectY * units);
+        bool square = (displayWidth, displayHeight) == (width, height);
+        SetRenderLogicalPresentation(renderer, displayWidth, displayHeight, square ? RendererLogicalPresentation.IntegerScale : RendererLogicalPresentation.Letterbox);
+        int scale = Math.Max(1, 960 / displayWidth);
+        SetWindowSize(window, displayWidth * scale, displayHeight * scale);
+
+        // Paced by time
+        SetRenderVSync(renderer, 0);
+        framePeriod = 1_000_000_000UL / (ulong)fps;
+        nextFrame = 0;
         return true;
+    }
+
+    public bool Initialize(int sampleRate)
+    {
+        return !IsClosed && waves.Initialize(sampleRate);
     }
 
     public bool Present()
@@ -74,9 +106,19 @@ public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IAud
         RenderClear(renderer);
         RenderTexture(renderer, texture, IntPtr.Zero, IntPtr.Zero);
         RenderPresent(renderer);
-        if(!vsync && Synchronized)
+        if(Synchronized)
         {
-            Delay(16);
+            var now = GetTicksNS();
+            if(now < nextFrame)
+            {
+                DelayPrecise(nextFrame - now);
+                nextFrame += framePeriod;
+            }
+            else
+            {
+                // Late frames don't accumulate
+                nextFrame = now + framePeriod;
+            }
         }
         while(PollEvent(out var e))
         {

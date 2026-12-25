@@ -107,7 +107,8 @@ static class Program
         loaded := state[12]:m2                  // resumed by a load
 
         main()
-            gr.init(160, 100)
+            env.video(60, 160, 100)
+            env.audio(48000)
             bind(screen, $r:/dev/screen)
             bind(keys, $r:/dev/kbd)
             bind(keys2, $r:/dev/kbd/1)
@@ -167,7 +168,7 @@ static class Program
             waves[285]:f *= 0.93
             waves[380]:f *= 0.92
             music()
-            gr.present()
+            env.update()
             : loop()
         end
 

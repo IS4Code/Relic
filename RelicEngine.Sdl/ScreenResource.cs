@@ -10,17 +10,22 @@ namespace RelicEngine.Sdl;
 
 internal sealed class ScreenResource : MediaResource
 {
-    readonly Surface surface;
+    Surface surface;
 
     public ScreenResource(IntPtr surface)
     {
-        this.surface = Marshal.PtrToStructure<Surface>(surface);
+        SetSurface(surface);
         Source = PageSource.Empty with {
             Fractional = new ChannelSource(this)
         };
     }
 
     public override Typed<PageSource> Source { get; }
+
+    internal void SetSurface(IntPtr surface)
+    {
+        this.surface = Marshal.PtrToStructure<Surface>(surface);
+    }
 
     private unsafe Span<byte> Bytes => new((void*)surface.Pixels, surface.Pitch * surface.Height);
 

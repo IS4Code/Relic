@@ -11,21 +11,23 @@ The whole game is the Relic program in `Program.cs`. The C# part only assembles 
 The program reaches the hardware by binding anchors (Relic's memory blocks) to built-in resources with the `bind` intrinsic:
 
 ```
-gr.init(160, 100)
+env.video(60, 160, 100)
+env.audio(48000)
 bind(screen, $r:/dev/screen)
 bind(keys, $r:/dev/kbd)
 bind(random, $r:/dev/random)
 ```
 
-- `gr.init(width, height)` opens the window. The screen is 160×100 pixels, scaled up to fit the window.
+- `env.video(fps, width, height)` opens the window. The screen is 160×100 pixels, scaled up to fit the window, at 60 frames per second. Optional fourth and fifth arguments set the displayed aspect ratio (non-square pixels); without them the pixels are square. Calling it again reinitializes the screen.
+- `env.audio(sampleRate)` starts the sound at 48 kHz; until then `/dev/waves` is empty.
 - `/dev/screen` exposes the screen as fractionals (numbers in [0, 1)), four per pixel in the order red, green, blue, alpha, row by row. Pixel (x, y) starts at index `(y * 160 + x) * 4`. Writing a channel stores its top 8 bits in the screen surface, so reading it back gives the quantized value.
 - `/dev/kbd` holds one `m2` value (0 or 1) per SDL scancode: 1 if the key was down at the last frame. The arrow keys are scancodes 79 (right), 80 (left), 81 (down) and 82 (up).
 - `/dev/random` is a page of 4096 modulars and fractionals that get new random values on every read.
-- `gr.present()` shows the frame and waits for the next one (vsync). It also updates the keyboard. Once the window is closed, it stops the program.
+- `env.update()` shows the frame and waits for the next one, at the rate given to `env.video`. It also updates the keyboard. Once the window is closed, it stops the program.
 
 ### The program
 
-- **Main loop.** `main` initializes the devices, calls `reset` and jumps to `loop`. `loop` updates the direction from the arrow keys, counts frames with an `m5` counter (a counter modulo 5, so it moves every fifth frame), calls `move` when the counter wraps to 0, calls `gr.present()` and jumps back to itself. Relic has no loops or labels: a tail jump (`: loop()`) replaces the current frame, so this runs forever in constant stack.
+- **Main loop.** `main` initializes the devices, calls `reset` and jumps to `loop`. `loop` updates the direction from the arrow keys, counts frames with an `m5` counter (a counter modulo 5, so it moves every fifth frame), calls `move` when the counter wraps to 0, calls `env.update()` and jumps back to itself. Relic has no loops or labels: a tail jump (`: loop()`) replaces the current frame, so this runs forever in constant stack.
 - **Positions.** A position is the index of a pixel's red channel, so moving right adds 4, moving left subtracts 4, moving down adds 640 (one row) and moving up subtracts 640. A position is just a number, and nothing checks that it stays on the screen.
 - **The body** is a ring buffer `body[16000:i]` of positions. The `m16000` counters `head` and `tail` index it and wrap around by themselves.
 - **Collisions are read from the screen.** A pixel whose red channel is above 0.5 is an apple, and one whose green channel is above 0.5 is the snake. `move` checks for an apple first. If there is none, it erases the tail and moves it forward. Then `advance` checks for the snake: a hit jumps to `reset`, otherwise it moves the head and draws it. Since the tail moves before the check, a snake of length 2 can turn around onto its own tail.
