@@ -1,7 +1,9 @@
-﻿using RelicEngine.Memory;
-using System.Numerics;
-using System;
+﻿using System;
 using System.Globalization;
+using System.IO;
+using System.Numerics;
+using RelicEngine.Memory;
+using RelicEngine.Storage;
 
 namespace RelicEngine.Resources;
 
@@ -10,7 +12,16 @@ public class KeyboardResource : Resource
     public const int DefaultLength = 512;
 
     readonly bool[] state;
+    bool active = true;
     public int Length => state.Length;
+
+    internal bool Active {
+        get => active;
+        set {
+            active = value;
+            Array.Clear(state);
+        }
+    }
 
     public KeyboardResource(int length = DefaultLength)
     {
@@ -21,6 +32,8 @@ public class KeyboardResource : Resource
     }
 
     public override Typed<PageSource> Source { get; }
+
+    public override bool IsPersistent => true;
 
     public void Update(ReadOnlySpan<bool> keyState)
     {
@@ -70,6 +83,33 @@ public class KeyboardResource : Resource
         return GetSwitched(other.state, keyIndices);
     }
 
+    protected internal override void Save(BinaryWriter writer)
+    {
+        writer.Write7BitEncodedInt(state.Length);
+        var bits = new byte[(state.Length + 7) / 8];
+        for(int i = 0; i < state.Length; i++)
+        {
+            if(state[i])
+            {
+                bits[i / 8] |= (byte)(1 << (i % 8));
+            }
+        }
+        writer.Write(bits);
+    }
+
+    protected internal override void Load(BinaryReader reader)
+    {
+        if(reader.ReadCount() != state.Length)
+        {
+            throw new InvalidDataException("The keyboard has a different length.");
+        }
+        var bits = reader.ReadBytes((state.Length + 7) / 8);
+        for(int i = 0; i < state.Length; i++)
+        {
+            state[i] = (bits[i / 8] & (1 << (i % 8))) != 0;
+        }
+    }
+
     public int FindDiffersAt(ReadOnlySpan<bool> keys, int startAt = 0)
     {
         for(int i = startAt; i < state.Length; i++)
@@ -84,7 +124,7 @@ public class KeyboardResource : Resource
 
     sealed class KeySource(KeyboardResource keyboard) : PageSource<BigInteger>
     {
-        public override BigInteger Extent => keyboard.state.Length;
+        public override BigInteger Extent => keyboard.active ? keyboard.state.Length : 0;
 
         public override void Sync(Anchor anchor, BigInteger pageId, BigInteger[] page, int start, int length)
         {

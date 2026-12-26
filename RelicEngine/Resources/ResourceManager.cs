@@ -54,7 +54,7 @@ public abstract class ResourceManager
     {
         var registration = registrations[resource];
         // Unmodified data can be opened again
-        if(--registration.Bindings > 0 || resource.IsSingleton && resource.WasModified)
+        if(--registration.Bindings > 0 || resource.IsSingleton && resource.IsPersistent)
         {
             return;
         }

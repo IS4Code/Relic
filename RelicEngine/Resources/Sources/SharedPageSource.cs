@@ -44,6 +44,30 @@ public abstract class SharedPageSource<TElement> : PageSource<TElement> where TE
         }
     }
 
+    protected void Clear(BigInteger? start = null)
+    {
+        lock(pages)
+        {
+            foreach(var (pageId, (page, references)) in pages)
+            {
+                int offset = start is { } first ? (int)BigInteger.Clamp(first - pageId * PageSize, 0, PageSize) : 0;
+                if(offset == PageSize)
+                {
+                    continue;
+                }
+                Array.Clear(page, offset, PageSize - offset);
+                if(offset == 0)
+                {
+                    modified.Remove(pageId);
+                    if(references == 0)
+                    {
+                        pages.Remove(pageId);
+                    }
+                }
+            }
+        }
+    }
+
     public sealed override void Drop(Anchor anchor, BigInteger pageId, TElement[] page)
     {
         lock(pages)

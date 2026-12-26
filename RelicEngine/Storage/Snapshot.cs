@@ -13,7 +13,8 @@ public enum RecordType : byte
     Symbols = 3,
     Memory = 4,
     Resources = 5,
-    Fiber = 6
+    Fiber = 6,
+    Keys = 7
 }
 
 public static class Snapshot
@@ -21,14 +22,13 @@ public static class Snapshot
     public static void Write(Stream stream, Fiber fiber)
     {
         using var writer = stream.CreateWriter(true);
-        new SnapshotEncoder(fiber).Write(writer);
+        new SnapshotEncoder().Write(writer, fiber);
     }
 
     public static void Read(Stream stream, Fiber fiber)
     {
         var decoder = new SnapshotDecoder(fiber);
         Parse(stream, decoder);
-        decoder.Commit();
     }
 
     private static void Parse(Stream stream, SnapshotDecoder decoder)

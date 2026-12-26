@@ -1,153 +1,138 @@
 ﻿using System;
-using System.Buffers;
-using System.IO;
+using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
-using System.Runtime.InteropServices;
-using System.Threading;
 using System.Threading.Tasks;
+using RelicEngine.Execution;
 using RelicEngine.Resources;
+using RelicEngine.Storage;
 
 namespace RelicEngine.Networking;
 
-public class Client
+public sealed class Client : NetworkSession
 {
-    readonly TcpClient client;
-    readonly NetworkStream stream;
-
-    public ushort PeerId { get; }
-    public int Seed { get; }
-
-    private Client(TcpClient client, NetworkStream stream, ushort peerId, int seed)
-    {
-        this.client = client;
-        this.stream = stream;
-        PeerId = peerId;
-        Seed = seed;
-    }
-
-    public static async Task<Client> Connect(IPEndPoint serverEndPoint)
-    {
-        var client = new TcpClient();
-        client.NoDelay = true;
-        await client.ConnectAsync(serverEndPoint);
-        var stream = client.GetStream();
-        var pool = ArrayPool<byte>.Shared;
-        var rented = pool.Rent(6);
-        try
-        {
-            await stream.ReadExactlyAsync(rented.AsMemory(0, 6));
-            return new(client, stream, BitConverter.ToUInt16(rented, 0), BitConverter.ToInt32(rented, 2));
-        }
-        finally
-        {
-            pool.Return(rented);
-        }
-    }
-
-    readonly KeyboardResource keyboard = new();
-    readonly Queue<List<(ushort PeerId, ushort[] Keys)>> frames = new();
-    readonly SemaphoreSlim available = new(0);
-    List<(ushort PeerId, ushort[] Keys)> pending = new();
+    readonly TcpClient client = new() { NoDelay = true };
+    readonly Task connecting;
+    // Last local state sent
+    readonly KeyboardResource sent = new();
+    readonly ushort[] switched = new ushort[KeyboardResource.DefaultLength];
+    ClientConnection? connection;
     bool closed;
 
-    public void Update(ReadOnlySpan<bool> keyState)
+    public Client(IPEndPoint endPoint, Guid appId)
     {
-        Span<ushort> packet = stackalloc ushort[1 + UInt16.MaxValue];
-        int length = keyboard.GetSwitched(keyState, packet.Slice(1));
-
-        if(length > 0)
-        {
-            // Keys changed
-            packet[0] = checked((ushort)length);
-            stream.Write(MemoryMarshal.Cast<ushort, byte>(packet.Slice(0, 1 + length)));
-        }
-        keyboard.Update(keyState);
+        connecting = Connect(endPoint, appId);
     }
 
-    public async Task Run(CancellationToken cancellationToken)
+    private async Task Connect(IPEndPoint endPoint, Guid appId)
     {
+        await client.ConnectAsync(endPoint);
+        await client.GetStream().WriteAsync(appId.ToByteArray());
+    }
+
+    public override bool IsClosed => closed;
+
+    internal override bool Synchronize(Fiber fiber)
+    {
+        if(closed)
+        {
+            return false;
+        }
         try
         {
-            await Receive(cancellationToken);
-        }
-        finally
-        {
-            lock(frames)
+            connecting.GetAwaiter().GetResult();
+            var stream = client.GetStream();
+            connection ??= new(fiber, this);
+            if(connection.Joined && fiber.InputSystem?.Keyboard is KeyboardResource input)
             {
-                closed = true;
+                SendKeys(stream, input);
             }
-            available.Release();
+            // Blocks until the server frame
+            using var reader = stream.CreateReader(true);
+            connection.Read(reader);
+            return true;
+        }
+        catch(Exception e) when(e is IOException or EndOfStreamException or SocketException or ObjectDisposedException or InvalidDataException)
+        {
+            closed = true;
+            return false;
         }
     }
 
-    private async Task Receive(CancellationToken cancellationToken)
+    private void SendKeys(NetworkStream stream, KeyboardResource keys)
     {
-        var buffer = new byte[2 * UInt16.MaxValue];
-
-        while(true)
+        int count = sent.GetSwitched<ushort>(keys, switched);
+        if(count == 0)
         {
-            // PeerID + number of keys
-            await stream.ReadExactlyAsync(buffer.AsMemory(0, 4), cancellationToken);
-
-            ushort peerId = BitConverter.ToUInt16(buffer, 0);
-            int length = BitConverter.ToUInt16(buffer, 2);
-
-            if(length > 0)
-            {
-                // Keys data
-                await stream.ReadExactlyAsync(buffer.AsMemory(0, 2 * length), cancellationToken);
-                OnUpdate(peerId, MemoryMarshal.Cast<byte, ushort>(buffer.AsSpan(0, 2 * length)));
-            }
-            else
-            {
-                OnUpdate(peerId, ReadOnlySpan<ushort>.Empty);
-            }
+            return;
         }
+        sent.Update(keys);
+        // One client frame per packet
+        var packet = new byte[2 + 2 * count];
+        BinaryPrimitives.WriteUInt16LittleEndian(packet, (ushort)count);
+        for(int i = 0; i < count; i++)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(2 + 2 * i), switched[i]);
+        }
+        stream.Write(packet);
     }
 
-    private void OnUpdate(ushort peerId, ReadOnlySpan<ushort> keyIndices)
+    public override void Dispose()
     {
-        pending.Add((peerId, keyIndices.ToArray()));
-
-        if(peerId == 0)
-        {
-            OnFrame();
-        }
+        closed = true;
+        client.Close();
     }
+}
 
-    private void OnFrame()
-    {
-        lock(frames)
-        {
-            frames.Enqueue(pending);
-        }
-        pending = new();
-        available.Release();
-    }
+internal sealed class ClientConnection(Fiber fiber, Client client) : SnapshotDecoder(fiber)
+{
+    readonly List<(int Peer, ushort[] Keys)> keys = new();
+    bool peersChanged;
 
-    public bool NextFrame(Func<ushort, KeyboardResource> getKeyboard)
+    public bool Joined { get; private set; }
+
+    protected override bool ReadRecord(RecordType type, BinaryReader reader)
     {
-        while(true)
+        switch(type)
         {
-            List<(ushort PeerId, ushort[] Keys)>? frame;
-            lock(frames)
-            {
-                if(!frames.TryDequeue(out frame) && closed)
+            case RecordType.Peer:
+                int local = reader.ReadCount();
+                var peers = new int[reader.ReadCount()];
+                for(int i = 0; i < peers.Length; i++)
                 {
-                    return false;
+                    peers[i] = reader.ReadCount();
                 }
-            }
-            if(frame != null)
-            {
-                foreach(var (peerId, keys) in frame)
-                {
-                    getKeyboard(peerId).Switch<ushort>(keys);
-                }
+                client.LocalPeerId = local;
+                client.SetPeers(peers);
+                peersChanged = true;
+                Joined = true;
                 return true;
-            }
-            available.Wait();
+            case RecordType.Keys:
+                int peer = reader.ReadCount();
+                var switched = new ushort[reader.ReadCount()];
+                for(int i = 0; i < switched.Length; i++)
+                {
+                    switched[i] = checked((ushort)reader.ReadCount());
+                }
+                keys.Add((peer, switched));
+                return true;
+        }
+        return false;
+    }
+
+    protected override void Updated()
+    {
+        foreach(var (peer, switched) in keys)
+        {
+            client.GetKeyboard(peer).Switch<ushort>(switched);
+        }
+        keys.Clear();
+        if(peersChanged)
+        {
+            Fiber.Memory.RefreshSize();
+            peersChanged = false;
         }
     }
 }

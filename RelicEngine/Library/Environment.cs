@@ -64,6 +64,11 @@ public sealed class Environment : Namespace
         if(executor.GraphicsSystem is { } graphics && !graphics.Present())
         {
             executor.Interrupt();
+            return;
+        }
+        if(executor.Network is { } network && (executor is not Fiber fiber || !network.Synchronize(fiber)))
+        {
+            executor.Interrupt();
         }
     }
 

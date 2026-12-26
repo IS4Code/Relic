@@ -10,27 +10,32 @@ using Resource = RelicEngine.Resources.Resource;
 
 namespace RelicEngine.Storage;
 
-internal sealed class SnapshotEncoder
+internal class SnapshotEncoder
 {
-    readonly Fiber fiber;
-    readonly LogicalMemory memory;
+    // Current snapshot
+    Fiber fiber = null!;
+    LogicalMemory memory = null!;
 
     // Ring order
     readonly List<Anchor> anchors = new();
     readonly Dictionary<Anchor, int> anchorIndices = new();
 
-    // Numbered while writing
+    // Append-only, numbered while writing
     readonly List<string> names = new();
     readonly Dictionary<Symbol, int> symbolIds = new();
-
+    int sentNames;
     // Bound first, in order of first binding, with their anchors in binding order
     readonly List<(Resource Resource, List<Anchor> Anchors)> resources = new();
     readonly Dictionary<Resource, int> resourceIndices = new(ReferenceEqualityComparer.Instance);
 
-    public SnapshotEncoder(Fiber fiber)
+    private void Prepare(Fiber fiber)
     {
         this.fiber = fiber;
         memory = fiber.Memory;
+        anchors.Clear();
+        anchorIndices.Clear();
+        resources.Clear();
+        resourceIndices.Clear();
         for(var anchor = memory.Origin.Right; anchor != memory.Origin; anchor = anchor.Right)
         {
             anchorIndices[anchor] = anchors.Count;
@@ -55,21 +60,37 @@ internal sealed class SnapshotEncoder
         }
     }
 
-    public void Write(BinaryWriter output)
+    public void Write(BinaryWriter output, Fiber? snapshot)
     {
         // Symbols numbered before their record is written
         var records = new MemoryStream();
         using(var writer = records.CreateWriter(true))
         {
-            writer.WriteRecord(RecordType.Memory, WriteMemory);
-            writer.WriteRecord(RecordType.Resources, WriteResources);
-            writer.WriteRecord(RecordType.Fiber, WriteFiber);
+            if(snapshot is not null)
+            {
+                Prepare(snapshot);
+                writer.WriteRecord(RecordType.Memory, WriteMemory);
+                writer.WriteRecord(RecordType.Resources, WriteResources);
+                writer.WriteRecord(RecordType.Fiber, WriteFiber);
+            }
+            WriteUpdate(writer);
         }
-        output.WriteRecord(RecordType.Environment, WriteEnvironment);
-        output.WriteRecord(RecordType.Symbols, WriteSymbols);
+        if(snapshot is not null)
+        {
+            output.WriteRecord(RecordType.Environment, WriteEnvironment);
+        }
+        if(sentNames < names.Count)
+        {
+            output.WriteRecord(RecordType.Symbols, WriteSymbols);
+        }
         output.Write(records.GetBuffer().AsSpan(0, (int)records.Length));
         // Complete
         output.WriteRecord(RecordType.Frame, _ => { });
+    }
+
+    protected virtual void WriteUpdate(BinaryWriter writer)
+    {
+
     }
 
     private int GetId(Symbol symbol)
@@ -80,8 +101,8 @@ internal sealed class SnapshotEncoder
         }
         if(symbol.Value is Anchor anchor)
         {
-            // Anchors first
-            return anchorIndices.TryGetValue(anchor, out int index) ? index + 1 : throw new InvalidOperationException("An anchor outside the memory cannot be saved.");
+            // Odd for anchors
+            return anchorIndices.TryGetValue(anchor, out int index) ? 2 * index + 1 : throw new InvalidOperationException("An anchor outside the memory cannot be saved.");
         }
         if(!symbolIds.TryGetValue(symbol, out int id))
         {
@@ -90,8 +111,9 @@ internal sealed class SnapshotEncoder
             {
                 throw new InvalidOperationException($"The name of the symbol '{symbol}' is not valid text and cannot be saved.");
             }
+            // Even for names
             names.Add(name);
-            symbolIds[symbol] = id = anchors.Count + names.Count;
+            symbolIds[symbol] = id = 2 * names.Count;
         }
         return id;
     }
@@ -111,11 +133,13 @@ internal sealed class SnapshotEncoder
 
     private void WriteSymbols(BinaryWriter writer)
     {
-        writer.Write7BitEncodedInt(names.Count);
-        foreach(var name in names)
+        // Added since the last write
+        writer.Write7BitEncodedInt(names.Count - sentNames);
+        for(int i = sentNames; i < names.Count; i++)
         {
-            writer.Write(name);
+            writer.Write(names[i]);
         }
+        sentNames = names.Count;
     }
 
     private void WriteMemory(BinaryWriter writer)

@@ -3,6 +3,7 @@ using System.IO;
 using System.Numerics;
 using RelicEngine.Media;
 using RelicEngine.Memory;
+using RelicEngine.Networking;
 using RelicEngine.Resources;
 
 namespace RelicEngine.Execution;
@@ -18,6 +19,9 @@ public abstract class Environment(LogicalMemory memory)
     public IInputSystem? InputSystem { get; set; }
     public IAudioSystem? AudioSystem { get; set; }
     public IStorageSystem? StorageSystem { get; set; }
+    public IApplication? Application { get; set; }
+
+    public NetworkSession? Network { get; set; }
 
     public BigInteger? CyclesLimit { get; set; }
     public BigInteger? MemoryLimit { get; set; }

@@ -1,165 +1,389 @@
 ﻿using System;
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using RelicEngine.Execution;
+using RelicEngine.Media;
 using RelicEngine.Resources;
+using RelicEngine.Storage;
 
 namespace RelicEngine.Networking;
 
-public class Server(IPEndPoint bindEndPoint)
+public sealed class Server : NetworkSession
 {
-    readonly TcpListener listener = new(bindEndPoint);
-    readonly List<Session> sessions = new();
-    int lastPeerId;
+    readonly TcpListener listener;
+    readonly Guid appId;
+    readonly bool dedicated;
+    readonly CancellationTokenSource cancellation = new();
+    readonly List<ServerConnection> pending = new();
+    readonly SemaphoreSlim validated = new(0);
+    // Game thread only
+    readonly List<ServerConnection> players = new();
+    bool waiting = true;
+    readonly ushort[] switched = new ushort[KeyboardResource.DefaultLength];
 
-    // Shared by all peers, for the random device
-    public int Seed { get; } = Random.Shared.Next();
-
-    public Session[] Sessions {
-        get {
-            lock(sessions)
-            {
-                return sessions.ToArray();
-            }
-        }
-    }
-
-    private Session CreateSession(TcpClient client)
+    public Server(IPEndPoint endPoint, Guid appId, bool dedicated)
     {
-        client.NoDelay = true;
-        // Server is 0, clients follow in sequence
-        var session = new Session(client, checked((ushort)Interlocked.Increment(ref lastPeerId)), Seed);
-        lock(sessions)
+        this.appId = appId;
+        this.dedicated = dedicated;
+        if(!dedicated)
         {
-            sessions.Add(session);
+            LocalPeerId = 0;
+            SetPeers([0]);
         }
-        return session;
-    }
-
-    internal void Remove(Session session)
-    {
-        lock(sessions)
-        {
-            sessions.Remove(session);
-        }
-        session.Close();
-    }
-
-    public async Task WaitForPeers(int count)
-    {
-        while(Sessions.Length < count)
-        {
-            await Task.Delay(50);
-        }
-    }
-
-    public async Task Run()
-    {
+        listener = new(endPoint);
         listener.Start();
-        while(await listener.AcceptTcpClientAsync() is var client)
-        {
-            var session = CreateSession(client);
+        _ = Accept();
+    }
 
-            Handle();
-            async void Handle()
+    public IPEndPoint LocalEndPoint => (IPEndPoint)listener.LocalEndpoint;
+
+    public override bool IsClosed => cancellation.IsCancellationRequested;
+
+    private async Task Accept()
+    {
+        try
+        {
+            while(true)
             {
-                try
+                var client = await listener.AcceptTcpClientAsync(cancellation.Token);
+                client.NoDelay = true;
+                var connection = new ServerConnection(client, appId, () => validated.Release());
+                lock(pending)
                 {
-                    await session.Run(CancellationToken.None);
+                    pending.Add(connection);
                 }
-                catch(Exception e)
+                connection.Start(cancellation.Token);
+            }
+        }
+        catch(Exception e) when(e is OperationCanceledException or ObjectDisposedException or SocketException)
+        {
+            // Stopped
+        }
+    }
+
+    internal override bool Synchronize(Fiber fiber)
+    {
+        var used = new HashSet<int>(Peers);
+
+        players.RemoveAll(player => {
+            if(!player.IsClosed)
+            {
+                return false;
+            }
+            player.Dispose();
+            return true;
+        });
+
+        // Wait for a player
+        if(dedicated && players.Count == 0 && waiting)
+        {
+            var application = fiber.Application;
+            using var stopping = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token, application?.CancellationToken ?? CancellationToken.None);
+            try
+            {
+                while(!HasValidated())
                 {
-                    Console.WriteLine(e);
-                }
-                finally
-                {
-                    Remove(session);
+                    if(!validated.Wait(application?.WaitTimeout ?? Timeout.Infinite, stopping.Token))
+                    {
+                        application?.DoEvents();
+                    }
                 }
             }
+            catch(OperationCanceledException)
+            {
+                return false;
+            }
+        }
+
+        // Assign first empty slot
+        var joined = new List<ServerConnection>();
+        lock(pending)
+        {
+            pending.RemoveAll(connection => {
+                if(connection.IsClosed)
+                {
+                    connection.Dispose();
+                    return true;
+                }
+                return false;
+            });
+            foreach(var connection in pending.Where(connection => connection.IsValidated).ToList())
+            {
+                int slot = 0;
+                while(used.Contains(slot))
+                {
+                    slot++;
+                }
+                if(slot > MaxPeerId)
+                {
+                    break;
+                }
+                used.Add(slot);
+                connection.PeerId = slot;
+                pending.Remove(connection);
+                players.Add(connection);
+                joined.Add(connection);
+            }
+        }
+
+        var peers = players.Select(player => player.PeerId);
+        if(!dedicated)
+        {
+            peers = peers.Append(0);
+        }
+        bool changed = SetPeers(peers);
+        if(changed)
+        {
+            fiber.Memory.RefreshSize();
+        }
+        waiting = players.Count == 0;
+
+        // Keys switched in this update
+        var keys = new MemoryStream();
+        using(var writer = keys.CreateWriter(true))
+        {
+            if(!dedicated && fiber.InputSystem?.Keyboard is KeyboardResource input)
+            {
+                var keyboard = GetKeyboard(0);
+                int count = keyboard.GetSwitched<ushort>(input, switched);
+                keyboard.Switch<ushort>(switched.AsSpan(0, count));
+                WriteKeys(writer, 0, switched.AsSpan(0, count));
+            }
+            foreach(var player in players)
+            {
+                // At most one client frame per player
+                if(player.TryTakeKeys(out var packet))
+                {
+                    GetKeyboard(player.PeerId).Switch<ushort>(packet);
+                    WriteKeys(writer, player.PeerId, packet);
+                }
+            }
+        }
+
+        // Send unsaved keys to newcomers
+        byte[]? unsaved = null;
+        foreach(var player in players)
+        {
+            bool newcomer = joined.Contains(player);
+            if(newcomer)
+            {
+                unsaved ??= GetUnsavedKeys(fiber);
+            }
+            player.Send(fiber, Peers, newcomer, changed || newcomer, newcomer ? unsaved! : keys.ToArray());
+        }
+        return true;
+    }
+
+    private byte[] GetUnsavedKeys(Fiber fiber)
+    {
+        var saved = fiber.Memory.RegisteredResources.ToHashSet();
+        var keys = new MemoryStream();
+        using(var writer = keys.CreateWriter(true))
+        {
+            Span<bool> state = stackalloc bool[KeyboardResource.DefaultLength];
+            foreach(var peer in Peers)
+            {
+                var keyboard = GetKeyboard(peer);
+                if(saved.Contains(keyboard))
+                {
+                    continue;
+                }
+                // Switched from the cleared state
+                keyboard.Read(state);
+                int count = 0;
+                for(int i = 0; i < keyboard.Length; i++)
+                {
+                    if(state[i])
+                    {
+                        switched[count++] = (ushort)i;
+                    }
+                }
+                WriteKeys(writer, peer, switched.AsSpan(0, count));
+            }
+        }
+        return keys.ToArray();
+    }
+
+    private static void WriteKeys(BinaryWriter writer, int peer, ReadOnlySpan<ushort> keys)
+    {
+        if(keys.IsEmpty)
+        {
+            return;
+        }
+        var copy = keys.ToArray();
+        writer.WriteRecord(RecordType.Keys, writer => {
+            writer.Write7BitEncodedInt(peer);
+            writer.Write7BitEncodedInt(copy.Length);
+            foreach(var key in copy)
+            {
+                writer.Write7BitEncodedInt(key);
+            }
+        });
+    }
+
+    private bool HasValidated()
+    {
+        lock(pending)
+        {
+            return pending.Any(connection => connection.IsValidated && !connection.IsClosed);
+        }
+    }
+
+    public override void Dispose()
+    {
+        if(cancellation.IsCancellationRequested)
+        {
+            return;
+        }
+        foreach(var player in players)
+        {
+            player.Dispose();
+        }
+        players.Clear();
+        cancellation.Cancel();
+        listener.Stop();
+        lock(pending)
+        {
+            foreach(var connection in pending)
+            {
+                connection.Dispose();
+            }
+            pending.Clear();
         }
     }
 }
 
-public class Session
+internal sealed class ServerConnection(TcpClient client, Guid appId, Action onValidated) : SnapshotEncoder, IDisposable
 {
-    readonly TcpClient client;
-    readonly NetworkStream stream;
-    readonly ushort peerId;
-    readonly byte[] sendBuffer = new byte[4 + 2 * UInt16.MaxValue];
+    readonly NetworkStream stream = client.GetStream();
+    readonly ConcurrentQueue<ushort[]> keys = new();
+    readonly ConcurrentQueue<byte[]> sends = new();
+    readonly SemaphoreSlim sendsAvailable = new(0);
+    int unsent;
+    volatile bool validated, closed;
 
-    public ushort PeerId => peerId;
+    IReadOnlyCollection<int> peers = [];
+    bool sendPeers;
+    byte[] keyRecords = [];
 
-    internal Session(TcpClient client, ushort peerId, int seed)
+    public int PeerId { get; set; } = -1;
+    public bool IsValidated => validated;
+    public bool IsClosed => closed;
+
+    public void Start(CancellationToken cancellationToken)
     {
-        this.client = client;
-        this.peerId = peerId;
-        stream = client.GetStream();
-
-        // PeerID and seed, written before any frame
-        Span<byte> id = stackalloc byte[6];
-        BitConverter.TryWriteBytes(id, peerId);
-        BitConverter.TryWriteBytes(id.Slice(2), seed);
-        stream.Write(id);
+        _ = Receive(cancellationToken);
+        _ = SendAll(cancellationToken);
     }
 
-    internal void Close()
+    private async Task Receive(CancellationToken cancellationToken)
     {
+        try
+        {
+            var buffer = new byte[2 * UInt16.MaxValue];
+            await stream.ReadExactlyAsync(buffer.AsMemory(0, Protocol.GuidSize), cancellationToken);
+            if(new Guid(buffer.AsSpan(0, Protocol.GuidSize)) != appId)
+            {
+                return;
+            }
+            validated = true;
+            onValidated();
+            while(true)
+            {
+                // Number of keys
+                await stream.ReadExactlyAsync(buffer.AsMemory(0, 2), cancellationToken);
+                int count = BinaryPrimitives.ReadUInt16LittleEndian(buffer);
+                await stream.ReadExactlyAsync(buffer.AsMemory(0, 2 * count), cancellationToken);
+                var packet = new ushort[count];
+                for(int i = 0; i < count; i++)
+                {
+                    packet[i] = BinaryPrimitives.ReadUInt16LittleEndian(buffer.AsSpan(2 * i));
+                }
+                if(keys.Count >= Protocol.MaxQueuedFrames)
+                {
+                    // Flooding
+                    return;
+                }
+                keys.Enqueue(packet);
+            }
+        }
+        catch(Exception e) when(e is IOException or EndOfStreamException or OperationCanceledException or ObjectDisposedException or SocketException)
+        {
+            // Disconnected
+        }
+        finally
+        {
+            closed = true;
+        }
+    }
+
+    private async Task SendAll(CancellationToken cancellationToken)
+    {
+        try
+        {
+            while(true)
+            {
+                await sendsAvailable.WaitAsync(cancellationToken);
+                if(sends.TryDequeue(out var data))
+                {
+                    await stream.WriteAsync(data, cancellationToken);
+                    Interlocked.Decrement(ref unsent);
+                }
+            }
+        }
+        catch(Exception e) when(e is IOException or OperationCanceledException or ObjectDisposedException or SocketException)
+        {
+            closed = true;
+        }
+    }
+
+    public bool TryTakeKeys(out ushort[] packet)
+    {
+        return keys.TryDequeue(out packet!);
+    }
+
+    public void Send(Fiber fiber, IReadOnlyCollection<int> peers, bool snapshot, bool sendPeers, byte[] keys)
+    {
+        this.peers = peers;
+        this.sendPeers = sendPeers;
+        keyRecords = keys;
+        var buffer = new MemoryStream();
+        using(var writer = buffer.CreateWriter(true))
+        {
+            Write(writer, snapshot ? fiber : null);
+        }
+        Interlocked.Increment(ref unsent);
+        sends.Enqueue(buffer.ToArray());
+        sendsAvailable.Release();
+    }
+
+    protected override void WriteUpdate(BinaryWriter writer)
+    {
+        if(sendPeers)
+        {
+            writer.WriteRecord(RecordType.Peer, writer => {
+                writer.Write7BitEncodedInt(PeerId);
+                writer.Write7BitEncodedInt(peers.Count);
+                foreach(var peer in peers)
+                {
+                    writer.Write7BitEncodedInt(peer);
+                }
+            });
+        }
+        writer.Write(keyRecords);
+    }
+
+    public void Dispose()
+    {
+        SpinWait.SpinUntil(() => closed || Volatile.Read(ref unsent) == 0, Protocol.FlushTimeout);
+        closed = true;
         client.Close();
-    }
-
-    internal async Task Run(CancellationToken cancellationToken)
-    {
-        var buffer = new byte[2 * UInt16.MaxValue];
-
-        while(true)
-        {
-            // Number of keys
-            await stream.ReadExactlyAsync(buffer.AsMemory(0, 2), cancellationToken);
-
-            int length = BitConverter.ToUInt16(buffer, 0);
-
-            if(length > 0)
-            {
-                // Keys data
-                await stream.ReadExactlyAsync(buffer.AsMemory(0, 2 * length), cancellationToken);
-                OnUpdate(MemoryMarshal.Cast<byte, ushort>(buffer.AsSpan(0, 2 * length)));
-            }
-            else
-            {
-                OnUpdate(ReadOnlySpan<ushort>.Empty);
-            }
-        }
-    }
-
-    readonly KeyboardResource keyboardCache = new();
-    private void OnUpdate(ReadOnlySpan<ushort> keys)
-    {
-        lock(keyboardCache)
-        {
-            keyboardCache.Switch(keys);
-        }
-    }
-
-    public int GetState(KeyboardResource keyboard, Span<ushort> keyIndices)
-    {
-        lock(keyboardCache)
-        {
-            var changed = keyboard.GetSwitched(keyboardCache, keyIndices);
-            keyboard.Update(keyboardCache);
-            return changed;
-        }
-    }
-
-    public void Synchronize(ushort peerId, ReadOnlySpan<ushort> keyIndices)
-    {
-        // One write per packet
-        var packet = sendBuffer.AsSpan();
-        BitConverter.TryWriteBytes(packet, peerId);
-        BitConverter.TryWriteBytes(packet.Slice(2), checked((ushort)keyIndices.Length));
-        MemoryMarshal.Cast<ushort, byte>(keyIndices).CopyTo(packet.Slice(4));
-        stream.Write(packet.Slice(0, 4 + 2 * keyIndices.Length));
     }
 }

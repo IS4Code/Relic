@@ -1,27 +1,34 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using RelicEngine.Media;
+using RelicEngine.Networking;
 using RelicEngine.Resources;
 using RelicEngine.Storage;
 using static SDL3.SDL;
 
 namespace RelicEngine.Sdl;
 
-public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IAudioSystem, IStorageSystem, IDisposable
+public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IAudioSystem, IStorageSystem, IApplication, IDisposable
 {
     static readonly PixelFormat format =
         BitConverter.IsLittleEndian
         ? PixelFormat.ABGR8888
         : PixelFormat.RGBA8888;
 
-    IntPtr window, renderer, texture, surface;
-    int width, height;
+    IntPtr window, renderer, texture;
+    int width, height, sampleRate;
     ulong framePeriod, nextFrame;
-    ScreenResource? screen;
+    ScreenResource? screen, localScreen;
     readonly KeyboardResource keyboard = new();
     readonly WavesResource waves = new();
+    WavesResource? localWaves;
+    readonly Dictionary<int, HeadlessScreenResource> peerScreens = new();
+    readonly Dictionary<int, HeadlessWavesResource> peerWaves = new();
+    readonly CancellationTokenSource closing = new();
+    NetworkSession? network;
 
     public bool IsClosed { get; private set; }
 
@@ -33,7 +40,95 @@ public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IAud
 
     public float Volume {
         get => waves.Volume;
-        set => waves.Volume = value;
+        set {
+            waves.Volume = value;
+            if(localWaves is not null)
+            {
+                localWaves.Volume = value;
+            }
+        }
+    }
+
+    public int WaitTimeout => 10;
+
+    public CancellationToken CancellationToken => closing.Token;
+
+    public NetworkSession? Network {
+        get => network;
+        set {
+            if(network is not null)
+            {
+                network.PeersChanged -= OnPeersChanged;
+            }
+            network = value;
+            if(network is not null)
+            {
+                network.PeersChanged += OnPeersChanged;
+            }
+            OnPeersChanged();
+        }
+    }
+
+    private int? LocalPeerId => network is null ? 0 : network.LocalPeerId;
+
+    private bool IsPeer(int peerId) => network is null ? peerId == 0 : network.Peers.Contains(peerId);
+
+    private void OnPeersChanged()
+    {
+        foreach(var (peerId, peer) in peerScreens)
+        {
+            if(peer.Active != IsPeer(peerId))
+            {
+                peer.Active = !peer.Active;
+            }
+        }
+        foreach(var (peerId, peer) in peerWaves)
+        {
+            if(peer.Active != IsPeer(peerId))
+            {
+                peer.Active = !peer.Active;
+            }
+        }
+    }
+
+    public Resource? GetScreen(int peerId)
+    {
+        if(screen is null || peerId is < 0 or > NetworkSession.MaxPeerId)
+        {
+            return null;
+        }
+        if(peerId == LocalPeerId)
+        {
+            return localScreen ??= new(CreateSurface(width, height));
+        }
+        if(!peerScreens.TryGetValue(peerId, out var peerScreen))
+        {
+            peerScreens[peerId] = peerScreen = new(width, height) { Active = IsPeer(peerId) };
+        }
+        return peerScreen;
+    }
+
+    public Resource? GetWaves(int peerId)
+    {
+        if(peerId is < 0 or > NetworkSession.MaxPeerId)
+        {
+            return null;
+        }
+        if(peerId == LocalPeerId)
+        {
+            if(localWaves is null)
+            {
+                localWaves = new() { Volume = waves.Volume };
+                localWaves.Initialize(sampleRate);
+            }
+            return localWaves;
+        }
+        if(!peerWaves.TryGetValue(peerId, out var peer))
+        {
+            peerWaves[peerId] = peer = new() { Active = IsPeer(peerId) };
+            peer.Initialize(sampleRate);
+        }
+        return peer;
     }
 
     public bool Initialize(int fps, int width, int height, int aspectX, int aspectY)
@@ -48,27 +143,30 @@ public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IAud
         }
         if(screen is null || (width, height) != (this.width, this.height))
         {
-            IntPtr newTexture, newSurface;
+            IntPtr newTexture;
             if(
                 (newTexture = CreateTexture(renderer, format, TextureAccess.Streaming, width, height)) == IntPtr.Zero ||
                 !SetTextureScaleMode(newTexture, ScaleMode.Nearest) ||
-                !SetTextureBlendMode(newTexture, BlendMode.None) ||
-                (newSurface = CreateSurface(width, height, format)) == IntPtr.Zero
+                !SetTextureBlendMode(newTexture, BlendMode.None)
             )
             {
                 throw new InvalidOperationException($"SDL initialization failed: {GetError()}");
             }
             if(screen is null)
             {
-                screen = new(newSurface);
+                screen = new(CreateSurface(width, height));
             }
             else
             {
-                screen.SetSurface(newSurface);
-                DestroySurface(surface);
+                screen.SetSurface(CreateSurface(width, height));
+                localScreen?.SetSurface(CreateSurface(width, height));
                 DestroyTexture(texture);
             }
-            (texture, surface, this.width, this.height) = (newTexture, newSurface, width, height);
+            foreach(var peerScreen in peerScreens.Values)
+            {
+                peerScreen.Resize(width, height);
+            }
+            (texture, this.width, this.height) = (newTexture, width, height);
         }
 
         // Smallest display size
@@ -86,9 +184,29 @@ public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IAud
         return true;
     }
 
+    private static IntPtr CreateSurface(int width, int height)
+    {
+        var surface = SDL3.SDL.CreateSurface(width, height, format);
+        if(surface == IntPtr.Zero)
+        {
+            throw new InvalidOperationException($"SDL initialization failed: {GetError()}");
+        }
+        return surface;
+    }
+
     public bool Initialize(int sampleRate)
     {
-        return !IsClosed && waves.Initialize(sampleRate);
+        if(IsClosed || !waves.Initialize(sampleRate))
+        {
+            return false;
+        }
+        this.sampleRate = sampleRate;
+        localWaves?.Initialize(sampleRate);
+        foreach(var peer in peerWaves.Values)
+        {
+            peer.Initialize(sampleRate);
+        }
+        return true;
     }
 
     public bool Present()
@@ -101,8 +219,8 @@ public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IAud
         {
             return true;
         }
-        var pixels = Marshal.PtrToStructure<Surface>(surface);
-        UpdateTexture(texture, IntPtr.Zero, pixels.Pixels, pixels.Pitch);
+        // Own screen while bound
+        (localScreen is { IsAcquired: true } ? localScreen : screen!).Upload(texture);
         RenderClear(renderer);
         RenderTexture(renderer, texture, IntPtr.Zero, IntPtr.Zero);
         RenderPresent(renderer);
@@ -120,15 +238,21 @@ public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IAud
                 nextFrame = now + framePeriod;
             }
         }
+        DoEvents();
+        keyboard.Update(GetKeyboardState(out _));
+        return !IsClosed;
+    }
+
+    public void DoEvents()
+    {
         while(PollEvent(out var e))
         {
             if((EventType)e.Type == EventType.Quit)
             {
                 IsClosed = true;
+                closing.Cancel();
             }
         }
-        keyboard.Update(GetKeyboardState(out _));
-        return !IsClosed;
     }
 
     public Stream? CreateSave()
@@ -177,10 +301,10 @@ public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IAud
         {
             ShowOpenFileDialog(callback, IntPtr.Zero, window, filters, filters.Length, null, false);
         }
-        while(!finished.Wait(10))
+        while(!finished.Wait(WaitTimeout))
         {
             // Stay responsive
-            PumpEvents();
+            DoEvents();
         }
         // Preserve until finished
         GC.KeepAlive(callback);
@@ -189,10 +313,8 @@ public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IAud
 
     public void Dispose()
     {
-        if(surface != IntPtr.Zero)
-        {
-            DestroySurface(surface);
-        }
+        screen?.Dispose();
+        localScreen?.Dispose();
         if(texture != IntPtr.Zero)
         {
             DestroyTexture(texture);
@@ -206,9 +328,10 @@ public sealed class SdlMedia(string title) : IGraphicsSystem, IInputSystem, IAud
             DestroyWindow(window);
         }
         waves.Dispose();
+        localWaves?.Dispose();
         Quit();
-        surface = texture = renderer = window = IntPtr.Zero;
-        screen = null;
+        texture = renderer = window = IntPtr.Zero;
+        screen = localScreen = null;
         IsClosed = true;
     }
 }

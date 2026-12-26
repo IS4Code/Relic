@@ -11,15 +11,16 @@ using Resource = RelicEngine.Resources.Resource;
 
 namespace RelicEngine.Storage;
 
-internal sealed class SnapshotDecoder(Fiber fiber)
+internal class SnapshotDecoder(Fiber fiber)
 {
     readonly LogicalMemory memory = fiber.Memory;
 
-    ulong seed;
+    // Append-only
+    readonly List<Symbol> names = new();
 
-    Symbol[] names = [];
-    // Null, anchors, names
-    Symbol[] symbols = [];
+    // Current snapshot
+    bool snapshot;
+    ulong seed;
     Anchor[] anchors = [];
 
     BigInteger commonModulus;
@@ -31,6 +32,8 @@ internal sealed class SnapshotDecoder(Fiber fiber)
 
     FiberState? state;
 
+    protected Fiber Fiber => fiber;
+
     public void Read(BinaryReader input)
     {
         while(true)
@@ -39,6 +42,7 @@ internal sealed class SnapshotDecoder(Fiber fiber)
             var payload = input.ReadExactly(input.ReadCount());
             if(type == RecordType.Frame)
             {
+                // Snapshot finished
                 break;
             }
             using var reader = new MemoryStream(payload, false).CreateReader();
@@ -60,9 +64,29 @@ internal sealed class SnapshotDecoder(Fiber fiber)
                     ReadFiber(reader);
                     break;
                 default:
-                    throw new InvalidDataException($"The record type {(byte)type} is not recognized.");
+                    if(!ReadRecord(type, reader))
+                    {
+                        throw new InvalidDataException($"The record type {(byte)type} is not recognized.");
+                    }
+                    break;
             }
         }
+        if(snapshot)
+        {
+            Commit();
+        }
+        Updated();
+    }
+
+    protected virtual bool ReadRecord(RecordType type, BinaryReader reader)
+    {
+        return false;
+    }
+
+    // After the snapshot is committed
+    protected virtual void Updated()
+    {
+
     }
 
     private void ReadEnvironment(BinaryReader reader)
@@ -76,24 +100,22 @@ internal sealed class SnapshotDecoder(Fiber fiber)
 
     private void ReadSymbols(BinaryReader reader)
     {
-        names = new Symbol[reader.ReadCount()];
-        for(int i = 0; i < names.Length; i++)
+        int count = reader.ReadCount();
+        for(int i = 0; i < count; i++)
         {
-            names[i] = SymbolFormatter.Parse(reader.ReadString());
+            names.Add(SymbolFormatter.Parse(reader.ReadString()));
         }
     }
 
     private void ReadMemory(BinaryReader reader)
     {
+        snapshot = true;
         commonModulus = reader.ReadVarInt();
         anchors = new Anchor[reader.ReadCount()];
-        symbols = new Symbol[1 + anchors.Length + names.Length];
         for(int i = 0; i < anchors.Length; i++)
         {
             anchors[i] = new Anchor(memory);
-            symbols[1 + i] = new(anchors[i]);
         }
-        names.CopyTo(symbols, 1 + anchors.Length);
 
         foreach(var anchor in anchors)
         {
@@ -167,7 +189,9 @@ internal sealed class SnapshotDecoder(Fiber fiber)
 
     private Symbol ReadSymbol(BinaryReader reader)
     {
-        return symbols[reader.ReadCount()];
+        int id = reader.ReadCount();
+        // Odd for anchors, even for names
+        return id == 0 ? Symbol.Null : id % 2 == 1 ? new(anchors[id / 2]) : names[id / 2 - 1];
     }
 
     private Anchor? ReadAnchor(BinaryReader reader)
@@ -253,7 +277,7 @@ internal sealed class SnapshotDecoder(Fiber fiber)
         return new(anchor[type], reader.ReadVarInt());
     }
 
-    public void Commit()
+    private void Commit()
     {
         var opened = OpenResources();
 
@@ -306,6 +330,10 @@ internal sealed class SnapshotDecoder(Fiber fiber)
         }
         fiber.RandomSeed = seed;
         fiber.Restore(state!);
+
+        snapshot = false;
+        resources.Clear();
+        state = null;
     }
 
     private Resource[] OpenResources()

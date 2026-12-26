@@ -12,7 +12,7 @@ public abstract class Resource
 
     public virtual bool IsSingleton => true;
 
-    public virtual bool WasModified {
+    public virtual bool IsPersistent {
         get {
             foreach(var (_, source) in Source)
             {

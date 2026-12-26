@@ -38,6 +38,10 @@ bind(random, $r:/dev/random)
 
 F5 saves the game and F9 loads a save, each through a file dialog (Relic savegames, `.rsv`). Saving works only in single-player mode.
 
+### Multiplayer
+
+`RelicSnake server <IP:port>` hosts a game with the local player as player 0, `RelicSnake dedicated <IP:port>` hosts one without a local player (it waits for the first player and shows the shared screen), and `RelicSnake client <IP:port>` joins a game. A joining player gets the whole game state on the next frame and is given the first free player number. Player 0 steers the green snake and player 1 the yellow one (`/dev/kbd/1`), each with the arrow keys. `reset` creates the yellow snake only if `/dev/kbd/1` is not empty (player 1 is connected; the extent is read with `#keys2:m2`), otherwise only the green snake, in the middle of the screen. So a player joining or leaving changes the snakes at the next restart. The server sets the pace; clients follow it.
+
 - **Saving.** `loop` calls `env.save(loaded)` in the first frame F5 is down (the previous state is kept in `saving`). The engine writes 1 into `loaded`, takes a snapshot of the whole machine (memory, the devices' state, the random generator and where the code continues), then writes 0 and asks for a file. So the game continues after a save with `loaded` = 0.
 - **Loading.** `env.load()` replaces everything with the saved snapshot, so the code continues right after the `env.save` that made it, now with `loaded` = 1. Snake uses the flag to count F9 as already down, which stops a held F9 from loading again in the next frame.
 

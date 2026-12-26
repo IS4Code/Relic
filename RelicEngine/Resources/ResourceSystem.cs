@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using RelicEngine.Memory;
+using RelicEngine.Networking;
 
 namespace RelicEngine.Resources;
 
@@ -18,33 +19,33 @@ public class StandardResources : ResourceSystem
     public const string KeyboardPath = "/dev/kbd";
     public const string WavesPath = "/dev/waves";
 
-    readonly Dictionary<string, Func<int, Resource?>> resources;
+    readonly Dictionary<string, Func<int?, Resource?>> resources;
 
     public StandardResources(Execution.Environment environment)
     {
         resources = new(StringComparer.OrdinalIgnoreCase) {
-            { RandomPath, peerId => peerId == 0 ? new RandomResource(PageSource.PageSize, new Xoshiro256Random(environment.RandomSeed)) : null },
-            { ScreenPath, peerId => environment.GraphicsSystem?.GetScreen(peerId) },
-            { KeyboardPath, peerId => environment.InputSystem?.GetKeyboard(peerId) },
-            { WavesPath, peerId => environment.AudioSystem?.GetWaves(peerId) }
+            { RandomPath, peerId => peerId is null ? new RandomResource(PageSource.PageSize, new Xoshiro256Random(environment.RandomSeed)) : null },
+            { ScreenPath, peerId => peerId is { } id ? environment.GraphicsSystem?.GetScreen(id) : environment.GraphicsSystem?.Screen },
+            { KeyboardPath, peerId => environment.Network is { } network ? network.GetKeyboard(peerId ?? 0) : environment.InputSystem?.GetKeyboard(peerId ?? 0) },
+            { WavesPath, peerId => peerId is { } id ? environment.AudioSystem?.GetWaves(id) : environment.AudioSystem?.Waves }
         };
     }
 
-    // Device path with optional peer suffix, /0 if missing
-    static (string Device, int PeerId) SplitPeer(string path)
+    // Device path with optional peer suffix
+    static (string Device, int? PeerId) SplitPeer(string path)
     {
         int slash = path.LastIndexOf('/');
         if(slash > 0 && int.TryParse(path.AsSpan(slash + 1), NumberStyles.None, CultureInfo.InvariantCulture, out int peerId))
         {
             return (path.Substring(0, slash), peerId);
         }
-        return (path, 0);
+        return (path, null);
     }
 
     public override bool TryOpen(ResourcePath path, [MaybeNullWhen(false)] out Resource resource)
     {
         var (device, peerId) = SplitPeer(path.Path);
-        if(!resources.TryGetValue(device, out var factory) || factory(peerId) is not { } created)
+        if(peerId > NetworkSession.MaxPeerId || !resources.TryGetValue(device, out var factory) || factory(peerId) is not { } created)
         {
             resource = null;
             return false;

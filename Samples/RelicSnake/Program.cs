@@ -1,11 +1,8 @@
 ﻿using System;
 using System.IO;
 using System.Net;
-using System.Threading;
-using System.Threading.Tasks;
 using RelicEngine.Assembler;
 using RelicEngine.Execution;
-using RelicEngine.Media;
 using RelicEngine.Networking;
 using RelicEngine.Resources;
 using RelicEngine.Sdl;
@@ -80,7 +77,7 @@ static class Program
         body2[16000:i]
         end
 
-        state[10:i 13:m]
+        state[11:i 14:m]
         end
 
         // Positions are indices of a pixel's red channel
@@ -94,6 +91,7 @@ static class Program
         back2 := state[7]:i
         ahead := state[8]:i                     // step of the last move
         ahead2 := state[9]:i
+        players := state[10]:i                  // extent of keys2, 0 without player 1
         head := state[0]:m16000
         tail := state[1]:m16000
         head2 := state[2]:m16000
@@ -107,6 +105,7 @@ static class Program
         saving := state[10]:m2                  // F5 down in the last frame
         loading := state[11]:m2                 // F9 down in the last frame
         loaded := state[12]:m2                  // resumed by a load
+        twin := state[13]:m2                    // yellow snake in play
 
         main()
             env.video(60, 160, 100)
@@ -187,10 +186,20 @@ static class Program
             head = 0
             tail = 0
             back = 0
-            body[0] = 32200                     // (50 * 160 + 50) * 4
             step = 4
             ahead = 4
-        
+
+            // Yellow snake only with player 1
+            players = #keys2:m2
+            twin = players != 0
+            twin ? : reset.two()
+            body[0] = 32320                     // (50 * 160 + 80) * 4
+            block(copy, 4, screen[body[0]]:f, green[]:f)
+            : spawn()
+        end
+
+        reset.two()
+            body[0] = 32200                     // (50 * 160 + 50) * 4
             head2 = 0
             tail2 = 0
             back2 = 0
@@ -233,7 +242,8 @@ static class Program
             turn ? back = 0
             block(copy, 4, screen[next]:f, green[]:f)
             eat ? on_eat()
-            : move.second()
+            twin ? : move.second()
+            :
         end
 
         move.second()
@@ -351,15 +361,10 @@ static class Program
     static int Main(string[] args)
     {
         IPEndPoint? endPoint = null;
-        int players = 1;
-        bool server = args.Length > 0 && args[0].Equals("server", StringComparison.OrdinalIgnoreCase);
-        bool client = args.Length > 0 && args[0].Equals("client", StringComparison.OrdinalIgnoreCase);
-        if(
-            (args.Length > 0 || server || client) &&
-            (args.Length != 3 || !(server || client) || !IPEndPoint.TryParse(args[1], out endPoint) || !Int32.TryParse(args[2], out players) || players < 1 || players > UInt16.MaxValue)
-        )
+        string mode = args.Length > 0 ? args[0].ToLowerInvariant() : "";
+        if(args.Length > 0 && (args.Length != 2 || mode is not ("server" or "dedicated" or "client") || !IPEndPoint.TryParse(args[1], out endPoint)))
         {
-            Console.Error.WriteLine("Usage: RelicSnake [server|client <IP:port> <number of players>]");
+            Console.Error.WriteLine("Usage: RelicSnake [server|dedicated|client <IP:port>]");
             return 1;
         }
 
@@ -370,42 +375,35 @@ static class Program
         using var media = new SdlMedia("RelicSnake");
         media.Volume = 0.1f;
 
-        NetworkMedia? network = null;
-        int seed = Random.Shared.Next();
-        using var cancellation = new CancellationTokenSource();
-        if(server)
-        {
-            var listener = new Server(endPoint!);
-            _ = Task.Run(listener.Run);
-            Console.WriteLine($"Waiting for {players - 1} peers on {endPoint}");
-            listener.WaitForPeers(players - 1).GetAwaiter().GetResult();
-            seed = listener.Seed;
-            network = new ServerMedia(media, media, media, listener);
-        }
-        else if(client)
-        {
-            var connection = Client.Connect(endPoint!).GetAwaiter().GetResult();
-            if(connection.PeerId >= players)
-            {
-                Console.Error.WriteLine($"Server assigned peer {connection.PeerId}, more than {players} players.");
-                return 1;
-            }
-            _ = Task.Run(() => connection.Run(cancellation.Token));
-            // The server frames synchronize
-            media.Synchronized = false;
-            seed = connection.Seed;
-            network = new ClientMedia(media, media, media, connection);
-        }
-
         var fiber = new Fiber(program.EntryPoint!) {
-            GraphicsSystem = network ?? media as IGraphicsSystem,
-            InputSystem = network ?? media as IInputSystem,
-            AudioSystem = network ?? media as IAudioSystem,
-            // Saving only alone
-            StorageSystem = network is null ? media : null,
+            GraphicsSystem = media,
+            InputSystem = media,
+            AudioSystem = media,
+            Application = media,
             AppId = GameId
         };
-        fiber.RandomSeed = unchecked((ulong)seed);
+        switch(mode)
+        {
+            case "server":
+                fiber.Network = new Server(endPoint!, GameId, dedicated: false);
+                break;
+            case "dedicated":
+                // No local player
+                fiber.Network = new Server(endPoint!, GameId, dedicated: true);
+                Console.WriteLine($"Waiting for players on {endPoint}");
+                break;
+            case "client":
+                fiber.Network = new Client(endPoint!, GameId);
+                // The server frames synchronize
+                media.Synchronized = false;
+                break;
+            default:
+                // Saving only alone
+                fiber.StorageSystem = media;
+                break;
+        }
+        media.Network = fiber.Network;
+        using var network = fiber.Network;
         fiber.ResourceSystem = new ResourceDictionary(fiber) {
             ["music/entertainer"] = new ByteStreamResource(EmbeddedResource("entertainer.bin"))
         };
@@ -413,7 +411,6 @@ static class Program
         {
             fiber.Run();
         }
-        cancellation.Cancel();
         return 0;
     }
 }

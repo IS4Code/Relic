@@ -8,8 +8,10 @@ using static SDL3.SDL;
 
 namespace RelicEngine.Sdl;
 
-internal sealed class ScreenResource : MediaResource
+internal sealed class ScreenResource : MediaResource, IDisposable
 {
+    // Owns surface
+    IntPtr surfaceHandle;
     Surface surface;
 
     public ScreenResource(IntPtr surface)
@@ -22,9 +24,40 @@ internal sealed class ScreenResource : MediaResource
 
     public override Typed<PageSource> Source { get; }
 
+    public bool IsAcquired { get; private set; }
+
     internal void SetSurface(IntPtr surface)
     {
+        if(surfaceHandle != IntPtr.Zero)
+        {
+            DestroySurface(surfaceHandle);
+        }
+        surfaceHandle = surface;
         this.surface = Marshal.PtrToStructure<Surface>(surface);
+    }
+
+    internal void Upload(IntPtr texture)
+    {
+        UpdateTexture(texture, IntPtr.Zero, surface.Pixels, surface.Pitch);
+    }
+
+    protected override void Acquire()
+    {
+        IsAcquired = true;
+    }
+
+    protected override void Release()
+    {
+        IsAcquired = false;
+    }
+
+    public void Dispose()
+    {
+        if(surfaceHandle != IntPtr.Zero)
+        {
+            DestroySurface(surfaceHandle);
+            surfaceHandle = IntPtr.Zero;
+        }
     }
 
     private unsafe Span<byte> Bytes => new((void*)surface.Pixels, surface.Pitch * surface.Height);
